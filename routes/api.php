@@ -24,6 +24,11 @@ use App\Http\Controllers\ConvenioPublicSigningController;
 use App\Http\Controllers\DelegadosController;
 use App\Http\Controllers\DelegadosFileController;
 use App\Http\Controllers\DotacionEppController;
+use App\Http\Controllers\Habilitation\HabilitationDocumentController;
+use App\Http\Controllers\Habilitation\HabilitationExportController;
+use App\Http\Controllers\Habilitation\HabilitationMonitoringController;
+use App\Http\Controllers\Habilitation\HabilitationParameterController;
+use App\Http\Controllers\Habilitation\HabilitationPublicController;
 use App\Http\Controllers\IncapacidadesController;
 use App\Http\Controllers\IncapacidadesFileController;
 use App\Http\Controllers\Inventory\HospitalRequestController;
@@ -152,6 +157,44 @@ Route::middleware(['auth.token', 'ensure.api.user'])->prefix('wellness-delivery-
     // File management routes
     Route::post('/file/upload', [KitBienestarController::class, 'uploadFile'])->middleware('permission:wellness_delivery.manage');
     Route::get('/file/versions', [KitBienestarController::class, 'getFileVersions'])->middleware('permission:wellness_delivery.view');
+});
+
+// Documentos de habilitación (cursos y pólizas) - carga pública del afiliado con token de sesión
+Route::middleware(['throttle:public-endpoints', 'throttle:identity'])->prefix('habilitation')->group(function () {
+    Route::get('/catalog', [HabilitationPublicController::class, 'catalog']);
+    Route::get('/my-documents', [HabilitationPublicController::class, 'myDocuments']);
+    Route::post('/documents', [HabilitationPublicController::class, 'store']);
+});
+
+// Documentos de habilitación - gestión interna de Talento Humano
+Route::middleware(['auth.token', 'ensure.api.user'])->prefix('admin/habilitation')->group(function () {
+    Route::get('/documents', [HabilitationDocumentController::class, 'index'])->middleware('permission:habilitation.view|habilitation.manage');
+    Route::get('/documents/{document}', [HabilitationDocumentController::class, 'show'])->middleware('permission:habilitation.view|habilitation.manage');
+    Route::get('/documents/{document}/file', [HabilitationDocumentController::class, 'file'])->middleware('permission:habilitation.view|habilitation.manage');
+    Route::put('/documents/{document}', [HabilitationDocumentController::class, 'update'])->middleware('permission:habilitation.manage');
+    Route::post('/documents/{document}/approve', [HabilitationDocumentController::class, 'approve'])->middleware('permission:habilitation.manage');
+    Route::post('/documents/{document}/reject', [HabilitationDocumentController::class, 'reject'])->middleware('permission:habilitation.manage');
+    Route::post('/documents/{document}/reprocess', [HabilitationDocumentController::class, 'reprocess'])->middleware('permission:habilitation.manage');
+
+    Route::get('/exports', [HabilitationExportController::class, 'index'])->middleware('permission:habilitation.view|habilitation.manage');
+    Route::post('/exports', [HabilitationExportController::class, 'store'])->middleware('permission:habilitation.manage');
+    Route::get('/exports/{batch}/download', [HabilitationExportController::class, 'download'])->middleware('permission:habilitation.view|habilitation.manage');
+
+    Route::get('/expirations', [HabilitationMonitoringController::class, 'expirations'])->middleware('permission:habilitation.view|habilitation.manage');
+    Route::get('/reminder-logs', [HabilitationMonitoringController::class, 'reminderLogs'])->middleware('permission:habilitation.view|habilitation.manage');
+
+    Route::get('/parameters', [HabilitationParameterController::class, 'index'])->middleware('permission:habilitation.view|habilitation.manage');
+    Route::middleware('permission:habilitation.manage')->group(function () {
+        Route::post('/course-types', [HabilitationParameterController::class, 'storeCourseType']);
+        Route::put('/course-types/{courseType}', [HabilitationParameterController::class, 'updateCourseType']);
+        Route::delete('/course-types/{courseType}', [HabilitationParameterController::class, 'destroyCourseType']);
+        Route::post('/insurers', [HabilitationParameterController::class, 'storeInsurer']);
+        Route::put('/insurers/{insurer}', [HabilitationParameterController::class, 'updateInsurer']);
+        Route::delete('/insurers/{insurer}', [HabilitationParameterController::class, 'destroyInsurer']);
+        Route::post('/min-insured-amounts', [HabilitationParameterController::class, 'storeMinInsuredAmount']);
+        Route::put('/min-insured-amounts/{minInsuredAmount}', [HabilitationParameterController::class, 'updateMinInsuredAmount']);
+        Route::delete('/min-insured-amounts/{minInsuredAmount}', [HabilitationParameterController::class, 'destroyMinInsuredAmount']);
+    });
 });
 
 // Tipos de entrega de bienestar (CRUD) - requieren permiso wellness_delivery.manage para crear/editar

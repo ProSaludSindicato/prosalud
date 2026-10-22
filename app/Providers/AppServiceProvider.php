@@ -30,6 +30,16 @@ class AppServiceProvider extends ServiceProvider
             );
         });
 
+        $this->app->bind(\App\Contracts\HabilitationDocumentExtractor::class, fn ($app) => match (config('habilitation.extractor')) {
+            'claude' => $app->make(\App\Services\Habilitation\ClaudeHabilitationDocumentExtractor::class),
+            default => $app->make(\App\Services\Habilitation\MockHabilitationDocumentExtractor::class),
+        });
+
+        $this->app->bind(\App\Contracts\HabilitationExpirationSource::class, fn ($app) => match (config('habilitation.expiration_source')) {
+            'prosanet' => $app->make(\App\Services\Habilitation\ProSanetHabilitationExpirationSource::class),
+            default => $app->make(\App\Services\Habilitation\MockHabilitationExpirationSource::class),
+        });
+
     }
 
     /**

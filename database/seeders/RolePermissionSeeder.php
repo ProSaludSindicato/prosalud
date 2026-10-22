@@ -89,6 +89,10 @@ class RolePermissionSeeder extends Seeder
             'inventory.locations.view' => 'Ver ubicaciones del inventario',
             'inventory.stock_movements.view' => 'Ver movimientos de stock del inventario',
 
+            // Habilitation documents (cursos y pólizas)
+            'habilitation.view' => 'Ver documentos de habilitación, vencimientos y recordatorios de los afiliados',
+            'habilitation.manage' => 'Revisar, aprobar, rechazar y exportar documentos de habilitación y gestionar sus parámetros',
+
             // Hospital requests
             'hospital_requests.view' => 'Ver solicitudes de inventario de hospitales',
             'hospital_requests.create' => 'Crear solicitudes de inventario de hospitales',

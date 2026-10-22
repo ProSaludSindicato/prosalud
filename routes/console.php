@@ -9,6 +9,9 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('wellness:send-activity-reminders')->dailyAt('08:00')->timezone('America/Bogota')->withoutOverlapping()->onOneServer();
+Schedule::command('habilitation:sync-expirations')->dailyAt('06:00')->timezone('America/Bogota')->withoutOverlapping()->onOneServer();
+Schedule::command('habilitation:send-reminders')->dailyAt('08:00')->timezone('America/Bogota')->withoutOverlapping()->onOneServer();
+Schedule::command('habilitation:send-weekly-digest')->weeklyOn(1, '07:00')->timezone('America/Bogota')->withoutOverlapping()->onOneServer();
 Schedule::command('model:prune')->dailyAt('02:30')->withoutOverlapping()->onOneServer();
 Schedule::command('queue:prune-failed --hours=336')->dailyAt('02:40')->withoutOverlapping()->onOneServer();
 Schedule::command('queue:prune-batches --hours=168')->dailyAt('02:50')->withoutOverlapping()->onOneServer();

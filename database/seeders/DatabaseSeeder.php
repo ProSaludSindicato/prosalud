@@ -12,6 +12,7 @@ class DatabaseSeeder extends Seeder
         $this->call(ConfigurationSeeder::class);
         $this->call(UserSeeder::class);
         $this->call(HospitalSeeder::class);
+        $this->call(HabilitationCatalogSeeder::class);
         $this->call(InventorySeeder::class);
         $this->call(InventoryProductSeeder::class);
     }

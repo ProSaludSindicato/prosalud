@@ -80,6 +80,13 @@ return [
     | ProSanet Employees API
     |--------------------------------------------------------------------------
     */
+    'anthropic' => [
+        'api_key' => env('ANTHROPIC_API_KEY'),
+        'model' => env('ANTHROPIC_MODEL', 'claude-opus-5-5'),
+        'base_url' => env('ANTHROPIC_BASE_URL', 'https://api.anthropic.com'),
+        'timeout' => (int) env('ANTHROPIC_TIMEOUT', 60),
+    ],
+
     'prosanet' => [
         'base_url' => env('PROSANET_API_BASE_URL', 'https://api.prosanet.aksingeneo.net/index.php'),
         'username' => env('PROSANET_API_USERNAME'),
