@@ -3,9 +3,12 @@
 namespace App\Services\Habilitation;
 
 use App\Contracts\HabilitationExpirationSource;
+use App\Enums\HabilitationDocumentKind;
 use App\Enums\HabilitationDocumentStatus;
 use App\Mail\HabilitationExpirationReminder;
+use App\Mail\HabilitationMissingRequirementsReminder;
 use App\Mail\HabilitationWeeklyDigest;
+use App\Models\HabilitationAffiliateSnapshot;
 use App\Models\HabilitationDocument;
 use App\Models\HabilitationExpiration;
 use App\Models\HabilitationReminderLog;
@@ -24,39 +27,67 @@ class HabilitationReminderService
     public function __construct(
         private HabilitationExpirationSource $source,
         private HabilitationExcelExportService $excelExportService,
+        private HabilitationCatalogService $catalog,
+        private HabilitationComplianceService $complianceService,
     ) {}
 
     /**
-     * Actualiza la copia local de vencimientos desde la fuente configurada (ProSanet o mock).
+     * Actualiza la copia local de afiliados (hospital y cargo) y de sus vencimientos desde la fuente configurada.
      *
-     * @return array{synced: int, removed: int}
+     * @return array{affiliates: int, synced: int, removed: int}
      */
     public function syncExpirations(): array
     {
         $startedAt = now();
+        $affiliates = 0;
         $synced = 0;
 
         foreach ($this->source->fetch() as $record) {
-            HabilitationExpiration::query()->updateOrCreate(
+            $affiliate = $record['affiliate'];
+
+            HabilitationAffiliateSnapshot::query()->updateOrCreate(
+                ['document_number' => $affiliate['document_number']],
                 [
-                    'document_number' => $record['document_number'],
-                    'kind' => $record['kind'],
-                    'item_name' => $record['item_name'],
-                ],
-                [
-                    'document_type' => $record['document_type'],
-                    'full_name' => $record['full_name'],
-                    'email' => $record['email'],
-                    'expires_at' => $record['expires_at'],
+                    'document_type' => $affiliate['document_type'],
+                    'full_name' => $affiliate['full_name'],
+                    'email' => $affiliate['email'],
+                    'hospital' => $affiliate['hospital'],
+                    'process' => $affiliate['process'],
                     'synced_at' => $startedAt,
                 ],
             );
-            $synced++;
+            $affiliates++;
+
+            foreach ($record['items'] as $item) {
+                $courseType = $item['kind'] === HabilitationDocumentKind::Course->value ? $this->catalog->matchCourseType($item['item_name']) : null;
+
+                HabilitationExpiration::query()->updateOrCreate(
+                    [
+                        'document_number' => $affiliate['document_number'],
+                        'kind' => $item['kind'],
+                        'item_name' => $item['item_name'],
+                    ],
+                    [
+                        'document_type' => $affiliate['document_type'],
+                        'full_name' => $affiliate['full_name'],
+                        'email' => $affiliate['email'],
+                        'habilitation_course_type_id' => $courseType?->id,
+                        'issued_at' => $item['issued_at'],
+                        'expires_at' => $item['expires_at'],
+                        // ProSanet registra los cursos sin vencimiento con la misma fecha de expedición y vencimiento.
+                        'has_registered_expiration' => $item['issued_at'] === null || $item['issued_at'] !== $item['expires_at'],
+                        'source_status' => $item['source_status'],
+                        'synced_at' => $startedAt,
+                    ],
+                );
+                $synced++;
+            }
         }
 
         $removed = HabilitationExpiration::query()->where('synced_at', '<', $startedAt)->delete();
+        HabilitationAffiliateSnapshot::query()->where('synced_at', '<', $startedAt)->delete();
 
-        return ['synced' => $synced, 'removed' => $removed];
+        return ['affiliates' => $affiliates, 'synced' => $synced, 'removed' => $removed];
     }
 
     /**
@@ -71,6 +102,7 @@ class HabilitationReminderService
 
         $expirations = HabilitationExpiration::query()
             ->whereNotNull('email')
+            ->where('has_registered_expiration', true)
             ->whereBetween('expires_at', [$today->toDateString(), $today->copy()->addDays(max($stages))->toDateString()])
             ->get();
 
@@ -121,6 +153,7 @@ class HabilitationReminderService
     public function sendWeeklyDigest(CarbonInterface $today, bool $dryRun = false): array
     {
         $expirations = HabilitationExpiration::query()
+            ->where('has_registered_expiration', true)
             ->where('expires_at', '<=', $today->copy()->addDays(self::UPCOMING_DAYS)->toDateString())
             ->orderBy('expires_at')
             ->get();
@@ -131,11 +164,13 @@ class HabilitationReminderService
             'pending_review' => HabilitationDocument::query()->whereIn('status', [HabilitationDocumentStatus::PreValidated, HabilitationDocumentStatus::NeedsReview])->count(),
             'pending_export' => HabilitationDocument::query()->where('status', HabilitationDocumentStatus::Approved)->whereNull('exported_at')->count(),
         ];
+        $pendingRequirements = $this->complianceService->forAll(today: $today)->filter(fn (array $row) => $row['compliance']['pending'] > 0)->values();
+        $summary['pending_requirements'] = $pendingRequirements->count();
 
         $recipients = $this->digestRecipients();
 
         if (! $dryRun && $recipients !== []) {
-            $spreadsheet = $this->excelExportService->expirationsSpreadsheet($expirations);
+            $spreadsheet = $this->excelExportService->expirationsSpreadsheet($expirations, $pendingRequirements);
             $fileName = 'vencimientos-habilitacion-'.$today->format('Y-m-d').'.xlsx';
 
             foreach ($recipients as $recipient) {
@@ -152,7 +187,52 @@ class HabilitationReminderService
             }
         }
 
-        return ['recipients' => count($recipients), 'expired' => $summary['expired'], 'upcoming' => $summary['upcoming']];
+        return ['recipients' => count($recipients), 'expired' => $summary['expired'], 'upcoming' => $summary['upcoming'], 'pending_requirements' => $summary['pending_requirements']];
+    }
+
+    /**
+     * Recordatorio mensual al afiliado con los cursos obligatorios de su cargo que le faltan o están vencidos.
+     *
+     * @return array{sent: int, failed: int, skipped: int}
+     */
+    public function sendMissingRequirementReminders(CarbonInterface $today, bool $dryRun = false): array
+    {
+        $result = ['sent' => 0, 'failed' => 0, 'skipped' => 0];
+        $period = $today->copy()->startOfMonth()->toDateString();
+
+        $rows = $this->complianceService
+            ->forAll(fn ($query) => $query->whereNotNull('email'), $today)
+            ->filter(fn (array $row) => $row['compliance']['pending'] > 0);
+
+        foreach ($rows as $row) {
+            $snapshot = $row['snapshot'];
+            $log = HabilitationReminderLog::query()->firstOrNew([
+                'habilitation_expiration_id' => null,
+                'stage' => HabilitationReminderLog::STAGE_MISSING_MONTHLY,
+                'recipient' => $snapshot->email,
+                'expires_at' => $period,
+            ]);
+
+            if ($log->exists && $log->status === HabilitationReminderLog::STATUS_SENT) {
+                $result['skipped']++;
+
+                continue;
+            }
+
+            if ($dryRun) {
+                $result['sent']++;
+
+                continue;
+            }
+
+            $pendingItems = collect($row['compliance']['items'])->whereIn('status', HabilitationComplianceService::PENDING_STATUSES)->values()->all();
+
+            $this->deliver($log, $snapshot->email, fn () => Mail::to($snapshot->email)->send(new HabilitationMissingRequirementsReminder($snapshot, $pendingItems)))
+                ? $result['sent']++
+                : $result['failed']++;
+        }
+
+        return $result;
     }
 
     /**

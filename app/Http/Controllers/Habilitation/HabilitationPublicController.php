@@ -6,10 +6,12 @@ use App\Enums\HabilitationDocumentKind;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Habilitation\StoreHabilitationDocumentRequest;
 use App\Http\Resources\Habilitation\HabilitationPublicDocumentResource;
+use App\Models\HabilitationAffiliateSnapshot;
 use App\Models\HabilitationCourseType;
 use App\Models\HabilitationDocument;
 use App\Models\HabilitationInsurer;
 use App\Services\Habilitation\HabilitationAffiliateProfileService;
+use App\Services\Habilitation\HabilitationComplianceService;
 use App\Services\Habilitation\HabilitationDocumentService;
 use App\Services\VoterSessionService;
 use Illuminate\Http\JsonResponse;
@@ -26,6 +28,7 @@ class HabilitationPublicController extends Controller
         private VoterSessionService $voterSessionService,
         private HabilitationDocumentService $documentService,
         private HabilitationAffiliateProfileService $profileService,
+        private HabilitationComplianceService $complianceService,
     ) {}
 
     public function catalog(): JsonResponse
@@ -33,7 +36,7 @@ class HabilitationPublicController extends Controller
         return response()->json([
             'success' => true,
             'data' => [
-                'course_types' => HabilitationCourseType::query()->active()->orderBy('name')->get(['id', 'name', 'code', 'has_expiration']),
+                'course_types' => HabilitationCourseType::query()->active()->orderBy('prosanet_id')->get(['id', 'prosanet_id', 'name', 'code', 'has_expiration']),
                 'insurers' => HabilitationInsurer::query()->active()->orderBy('name')->get(['id', 'name']),
                 'max_file_size_kb' => config('habilitation.max_file_size_kb'),
                 'max_files_per_upload' => config('habilitation.max_files_per_upload'),
@@ -69,12 +72,14 @@ class HabilitationPublicController extends Controller
             return $this->sessionExpired();
         }
 
+        $profile = $this->profileService->resolve($session['document_type'], $session['document_number']);
         $affiliate = [
             'document_type' => $session['document_type'],
             'document_number' => $session['document_number'],
             'full_name' => $request->validated('full_name'),
             'email' => $request->validated('email'),
-            'process' => $this->profileService->resolveProcess($session['document_type'], $session['document_number']),
+            'process' => $profile['process'],
+            'hospital' => $profile['hospital'],
         ];
 
         $kind = HabilitationDocumentKind::from($request->validated('kind'));
@@ -89,6 +94,37 @@ class HabilitationPublicController extends Controller
                 : "Recibimos tus {$documents->count()} documentos. Te informaremos por correo el resultado de la revisión.",
             'data' => HabilitationPublicDocumentResource::collection($documents),
         ], 201);
+    }
+
+    /**
+     * Checklist de cursos obligatorios del afiliado según el hospital y el cargo de su convenio.
+     */
+    public function myRequirements(Request $request): JsonResponse
+    {
+        $session = $this->affiliateSession($request);
+
+        if ($session === null) {
+            return $this->sessionExpired();
+        }
+
+        $snapshot = HabilitationAffiliateSnapshot::query()->where('document_number', $session['document_number'])->first();
+
+        if (! $snapshot) {
+            return response()->json(['success' => true, 'data' => null]);
+        }
+
+        $compliance = $this->complianceService->forSnapshot($snapshot);
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'profile' => $compliance['profile'],
+                'items' => $compliance['items'],
+                'required' => $compliance['required'],
+                'compliant' => $compliance['compliant'],
+                'percent' => $compliance['percent'],
+            ],
+        ]);
     }
 
     /**

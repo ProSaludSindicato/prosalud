@@ -34,24 +34,44 @@ class HabilitationRemindersTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_sync_imports_mock_source_and_removes_stale_records(): void
+    public function test_sync_imports_affiliates_and_courses_and_removes_stale_records(): void
     {
+        $this->seed(\Database\Seeders\HabilitationCatalogSeeder::class);
         $path = storage_path('framework/testing/habilitation_mock.json');
         File::ensureDirectoryExists(dirname($path));
         File::put($path, json_encode([
-            ['document_number' => '1', 'full_name' => 'UNO', 'email' => 'uno@example.com', 'kind' => 'course', 'item_name' => 'Código Fucsia', 'expires_in_days' => 15],
-            ['document_number' => '2', 'full_name' => 'DOS', 'email' => 'dos@example.com', 'kind' => 'policy', 'item_name' => 'Mapfre', 'expires_in_days' => -3],
+            ['document_number' => '1', 'full_name' => 'UNO', 'email' => 'uno@example.com', 'hospital' => 'HMFS - BELLO', 'process' => 'AUXILIAR DE ENFERMERIA - URGENCIAS', 'items' => [
+                ['kind' => 'course', 'item_name' => 'CODIGO FUCSIA (ATENCION A VICTIMAS DE VIOLENCIA SEXUAL)', 'issued_in_days' => -700, 'expires_in_days' => 15],
+                ['kind' => 'course', 'item_name' => 'GESTION DEL DUELO', 'issued_in_days' => -10, 'expires_in_days' => -10],
+            ]],
+            ['document_number' => '2', 'full_name' => 'DOS', 'email' => 'dos@example.com', 'hospital' => 'VENANCIO', 'process' => 'GESTOR', 'items' => []],
         ]));
         config(['habilitation.expiration_source' => 'mock', 'habilitation.mock_expirations_path' => $path]);
         HabilitationExpiration::factory()->create(['document_number' => '99', 'synced_at' => now()->subDay()]);
 
-        $this->artisan('habilitation:sync-expirations')->assertSuccessful();
+        $this->artisan('habilitation:sync-expirations')
+            ->expectsOutputToContain('Afiliados sincronizados: 2. Vencimientos: 2. Eliminados: 1.')
+            ->assertSuccessful();
 
-        $this->assertDatabaseCount('habilitation_expirations', 2);
-        $this->assertSame('2026-11-06', HabilitationExpiration::query()->where('document_number', '1')->first()->expires_at->toDateString());
+        $this->assertDatabaseHas('habilitation_affiliate_snapshots', ['document_number' => '1', 'hospital' => 'HMFS - BELLO']);
+        $this->assertDatabaseHas('habilitation_affiliate_snapshots', ['document_number' => '2']);
+        $fucsia = HabilitationExpiration::query()->where('item_name', 'like', 'CODIGO FUCSIA%')->first();
+        $this->assertSame('2026-11-06', $fucsia->expires_at->toDateString());
+        $this->assertSame(4, $fucsia->courseType->prosanet_id);
+        $this->assertTrue($fucsia->has_registered_expiration);
+        $this->assertFalse(HabilitationExpiration::query()->where('item_name', 'GESTION DEL DUELO')->first()->has_registered_expiration);
         $this->assertDatabaseMissing('habilitation_expirations', ['document_number' => '99']);
 
         File::delete($path);
+    }
+
+    public function test_courses_without_registered_expiration_do_not_trigger_reminders(): void
+    {
+        HabilitationExpiration::factory()->create(['expires_at' => today()->addDays(7)->toDateString(), 'has_registered_expiration' => false]);
+
+        $this->artisan('habilitation:send-reminders')->assertSuccessful();
+
+        Mail::assertNothingSent();
     }
 
     public function test_reminders_are_sent_only_on_configured_stages(): void

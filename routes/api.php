@@ -24,6 +24,7 @@ use App\Http\Controllers\ConvenioPublicSigningController;
 use App\Http\Controllers\DelegadosController;
 use App\Http\Controllers\DelegadosFileController;
 use App\Http\Controllers\DotacionEppController;
+use App\Http\Controllers\Habilitation\HabilitationComplianceController;
 use App\Http\Controllers\Habilitation\HabilitationDocumentController;
 use App\Http\Controllers\Habilitation\HabilitationExportController;
 use App\Http\Controllers\Habilitation\HabilitationMonitoringController;
@@ -163,6 +164,7 @@ Route::middleware(['auth.token', 'ensure.api.user'])->prefix('wellness-delivery-
 Route::middleware(['throttle:public-endpoints', 'throttle:identity'])->prefix('habilitation')->group(function () {
     Route::get('/catalog', [HabilitationPublicController::class, 'catalog']);
     Route::get('/my-documents', [HabilitationPublicController::class, 'myDocuments']);
+    Route::get('/my-requirements', [HabilitationPublicController::class, 'myRequirements']);
     Route::post('/documents', [HabilitationPublicController::class, 'store']);
 });
 
@@ -182,6 +184,7 @@ Route::middleware(['auth.token', 'ensure.api.user'])->prefix('admin/habilitation
 
     Route::get('/expirations', [HabilitationMonitoringController::class, 'expirations'])->middleware('permission:habilitation.view|habilitation.manage');
     Route::get('/reminder-logs', [HabilitationMonitoringController::class, 'reminderLogs'])->middleware('permission:habilitation.view|habilitation.manage');
+    Route::get('/compliance', [HabilitationComplianceController::class, 'index'])->middleware('permission:habilitation.view|habilitation.manage');
 
     Route::get('/parameters', [HabilitationParameterController::class, 'index'])->middleware('permission:habilitation.view|habilitation.manage');
     Route::middleware('permission:habilitation.manage')->group(function () {
@@ -194,6 +197,10 @@ Route::middleware(['auth.token', 'ensure.api.user'])->prefix('admin/habilitation
         Route::post('/min-insured-amounts', [HabilitationParameterController::class, 'storeMinInsuredAmount']);
         Route::put('/min-insured-amounts/{minInsuredAmount}', [HabilitationParameterController::class, 'updateMinInsuredAmount']);
         Route::delete('/min-insured-amounts/{minInsuredAmount}', [HabilitationParameterController::class, 'destroyMinInsuredAmount']);
+        Route::put('/hospitals/{hospital}', [HabilitationParameterController::class, 'updateHospital']);
+        Route::post('/profiles', [HabilitationParameterController::class, 'storeProfile']);
+        Route::put('/profiles/{profile}', [HabilitationParameterController::class, 'updateProfile']);
+        Route::delete('/profiles/{profile}', [HabilitationParameterController::class, 'destroyProfile']);
     });
 });
 

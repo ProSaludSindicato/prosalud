@@ -5,18 +5,21 @@ namespace App\Services\Habilitation;
 use App\Contracts\HabilitationDocumentExtractor;
 use App\Enums\HabilitationDocumentKind;
 use App\Exceptions\HabilitationExtractionException;
+use App\Models\HabilitationCourseType;
 use App\Models\HabilitationDocument;
 use Carbon\Carbon;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Smalot\PdfParser\Parser;
 
 /**
  * Extrae los datos de certificados de cursos y pólizas con la API de Claude (Messages API).
  *
- * Se usa structured outputs (output_config.format) para recibir JSON válido y
- * fallbacks "default" para que una negativa del modelo se reintente en el servidor.
+ * Si el PDF tiene capa de texto se envía solo el texto de las primeras páginas; si es un
+ * escaneo o una imagen se envía el archivo para lectura visual. La respuesta se pide con
+ * structured outputs (output_config.format) para recibir JSON válido.
  */
 class ClaudeHabilitationDocumentExtractor implements HabilitationDocumentExtractor
 {
@@ -28,63 +31,106 @@ class ClaudeHabilitationDocumentExtractor implements HabilitationDocumentExtract
      * @var array<string, list<string>>
      */
     private const FIELDS = [
-        'course' => ['course_name', 'holder_name', 'holder_document', 'issuer', 'issued_at', 'expires_at'],
-        'policy' => ['policy_number', 'insurer', 'insured_name', 'insured_document', 'insured_amount', 'issued_at', 'expires_at'],
+        'course' => ['course_prosanet_id', 'course_name', 'holder_name', 'holder_document', 'issuer', 'issued_at', 'expires_at', 'hours'],
+        'policy' => ['insurer', 'policy_number', 'insured_name', 'insured_document', 'insured_amount', 'amount_unit', 'issued_at', 'valid_from', 'valid_until', 'profession'],
     ];
+
+    public function __construct(private Parser $pdfParser) {}
 
     public function extract(HabilitationDocument $document): array
     {
-        $apiKey = config('services.anthropic.api_key');
-
-        if (blank($apiKey)) {
-            throw new HabilitationExtractionException('No hay API key de Anthropic configurada.');
-        }
-
         $contents = Storage::disk($document->file_disk)->get($document->file_path);
 
         if ($contents === null) {
             throw new HabilitationExtractionException('No se encontró el archivo del documento.');
         }
 
-        $kind = $document->kind->value;
+        return $this->extractContents($contents, $document->file_mime, $document->kind);
+    }
+
+    /**
+     * Extrae los datos de un archivo en memoria; permite indicar el modelo (usado por la evaluación).
+     *
+     * @return array<string, mixed>
+     *
+     * @throws HabilitationExtractionException
+     */
+    public function extractContents(string $contents, string $mime, HabilitationDocumentKind $kind, ?string $model = null): array
+    {
+        if (blank(config('services.anthropic.api_key'))) {
+            throw new HabilitationExtractionException('No hay API key de Anthropic configurada.');
+        }
+
+        $model ??= (string) config('services.anthropic.model');
+        $startedAt = microtime(true);
+        [$block, $mode, $pages] = $this->contentBlock($contents, $mime);
+        $result = $this->request($block, $kind, $model);
+        $data = $this->normalize($kind->value, $result['data']);
+
+        // Algunos PDF tienen datos clave como imagen (p. ej. el valor asegurado): si faltan, se reintenta con lectura visual.
+        if ($mode === 'text' && $this->missingKeyFields($kind, $data)) {
+            $retry = $this->request($this->pdfBlock($contents), $kind, $model);
+            $data = array_merge($data, array_filter($this->normalize($kind->value, $retry['data']), fn ($value) => $value !== null));
+            $mode = 'text+vision';
+            $result['input_tokens'] += $retry['input_tokens'];
+            $result['output_tokens'] += $retry['output_tokens'];
+        }
+
+        return [
+            ...$data,
+            '_meta' => [
+                'model' => $result['model'],
+                'mode' => $mode,
+                'pages_sent' => $pages,
+                'input_tokens' => $result['input_tokens'],
+                'output_tokens' => $result['output_tokens'],
+                'duration_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+            ],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $block
+     * @return array{data: array<string, mixed>, model: string, input_tokens: int, output_tokens: int}
+     *
+     * @throws HabilitationExtractionException
+     */
+    private function request(array $block, HabilitationDocumentKind $kind, string $model): array
+    {
+        $headers = ['x-api-key' => config('services.anthropic.api_key'), 'anthropic-version' => self::API_VERSION];
+        $payload = [
+            'model' => $model,
+            'max_tokens' => 2048,
+            'system' => $this->systemPrompt($kind),
+            'output_config' => [
+                'effort' => 'low',
+                'format' => ['type' => 'json_schema', 'schema' => $this->schema($kind->value)],
+            ],
+            'messages' => [[
+                'role' => 'user',
+                'content' => [$block, ['type' => 'text', 'text' => 'Extrae los datos del documento.']],
+            ]],
+        ];
+
+        if (in_array($model, config('habilitation.fallback_models', []), true)) {
+            $headers['anthropic-beta'] = self::FALLBACK_BETA;
+            $payload['fallbacks'] = 'default';
+        }
 
         try {
             $response = Http::baseUrl(rtrim((string) config('services.anthropic.base_url'), '/'))
                 ->timeout((int) config('services.anthropic.timeout', 60))
-                ->withHeaders([
-                    'x-api-key' => $apiKey,
-                    'anthropic-version' => self::API_VERSION,
-                    'anthropic-beta' => self::FALLBACK_BETA,
-                ])
-                ->post('/v1/messages', [
-                    'model' => config('services.anthropic.model'),
-                    'max_tokens' => 2048,
-                    'fallbacks' => 'default',
-                    'system' => $this->systemPrompt($document->kind),
-                    'output_config' => [
-                        'effort' => 'medium',
-                        'format' => [
-                            'type' => 'json_schema',
-                            'schema' => $this->schema($kind),
-                        ],
-                    ],
-                    'messages' => [[
-                        'role' => 'user',
-                        'content' => [
-                            $this->fileBlock($document->file_mime, base64_encode($contents)),
-                            ['type' => 'text', 'text' => 'Extrae los datos del documento adjunto.'],
-                        ],
-                    ]],
-                ]);
+                ->withHeaders($headers)
+                ->post('/v1/messages', $payload);
         } catch (ConnectionException $exception) {
             throw new HabilitationExtractionException('No fue posible conectarse con el servicio de IA.', previous: $exception);
         }
 
         if ($response->failed()) {
             Log::warning('Error de la API de Claude en extracción de documento de habilitación', [
-                'document_id' => $document->id,
                 'status' => $response->status(),
                 'error_type' => $response->json('error.type'),
+                'model' => $model,
             ]);
 
             throw new HabilitationExtractionException("El servicio de IA respondió con estado {$response->status()}.");
@@ -101,21 +147,105 @@ class ClaudeHabilitationDocumentExtractor implements HabilitationDocumentExtract
             throw new HabilitationExtractionException('La respuesta del servicio de IA no es un JSON válido.');
         }
 
-        return $this->normalize($kind, $data);
+        return [
+            'data' => $data,
+            'model' => (string) $response->json('model', $model),
+            'input_tokens' => (int) $response->json('usage.input_tokens', 0),
+            'output_tokens' => (int) $response->json('usage.output_tokens', 0),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function missingKeyFields(HabilitationDocumentKind $kind, array $data): bool
+    {
+        $keys = $kind === HabilitationDocumentKind::Course
+            ? ['holder_document', 'issued_at']
+            : ['insured_document', 'insured_amount', 'valid_until'];
+
+        return collect($keys)->contains(fn (string $key) => blank($data[$key] ?? null));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function pdfBlock(string $contents): array
+    {
+        return ['type' => 'document', 'source' => ['type' => 'base64', 'media_type' => 'application/pdf', 'data' => base64_encode($contents)]];
+    }
+
+    /**
+     * Bloque de contenido: texto de las primeras páginas si el PDF lo tiene; si no, el archivo.
+     *
+     * @return array{0: array<string, mixed>, 1: string, 2: int|null}
+     */
+    private function contentBlock(string $contents, string $mime): array
+    {
+        if ($mime !== 'application/pdf') {
+            return [['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $mime, 'data' => base64_encode($contents)]], 'vision', null];
+        }
+
+        $maxPages = max(1, (int) config('habilitation.extraction_pages', 3));
+
+        try {
+            $pages = $this->pdfParser->parseContent($contents)->getPages();
+            $text = collect(array_slice($pages, 0, $maxPages))
+                ->map(fn ($page, int $index) => '--- Página '.($index + 1)." ---\n".trim($page->getText()))
+                ->implode("\n\n");
+        } catch (\Throwable) {
+            $pages = [];
+            $text = '';
+        }
+
+        if (mb_strlen(preg_replace('/\s+|--- Página \d+ ---/u', '', $text) ?? '') >= (int) config('habilitation.min_text_chars', 200)) {
+            return [['type' => 'text', 'text' => "Texto extraído del documento PDF:\n\n".$text], 'text', min(count($pages), $maxPages)];
+        }
+
+        return [$this->pdfBlock($contents), 'vision', count($pages) ?: null];
     }
 
     private function systemPrompt(HabilitationDocumentKind $kind): string
     {
-        $documentDescription = $kind === HabilitationDocumentKind::Course
-            ? 'un certificado de un curso requerido para la habilitación de un trabajador de la salud en Colombia (por ejemplo Código Fucsia, RCP o soporte vital)'
-            : 'una póliza de responsabilidad civil de un trabajador de la salud en Colombia';
+        $rules = <<<'RULES'
+        Extrae únicamente la información que aparece en el documento; no la inventes.
+        - Fechas en formato AAAA-MM-DD. Si una fecha no aparece, deja el campo vacío.
+        - Números de documento de identidad solo con dígitos.
+        - Si un dato no aparece o no es legible, deja el campo como cadena vacía.
+        RULES;
+
+        if ($kind === HabilitationDocumentKind::Course) {
+            $catalog = HabilitationCourseType::query()
+                ->active()
+                ->whereNotNull('prosanet_id')
+                ->orderBy('prosanet_id')
+                ->get(['prosanet_id', 'name'])
+                ->map(fn (HabilitationCourseType $course) => "{$course->prosanet_id}: {$course->name}")
+                ->implode("\n");
+
+            return <<<PROMPT
+            Recibes un certificado de un curso requerido para la habilitación de un trabajador de la salud en Colombia.
+            {$rules}
+            - course_prosanet_id: el número del curso del catálogo que corresponde al certificado, aunque el nombre esté escrito distinto (por ejemplo "Higiene y lavado de manos" corresponde a HIGIENE DE MANOS). Usa "0" si ninguno corresponde.
+            - course_name: el nombre del curso tal como aparece en el certificado.
+            - issued_at: fecha de emisión o expedición del certificado (si no aparece, la de finalización del curso).
+            - expires_at: la fecha de vencimiento si el certificado la indica. Si indica una vigencia relativa (por ejemplo "vigencia de un año a partir de su expedición"), calcula la fecha a partir de issued_at. Si no indica vencimiento ni vigencia, déjalo vacío.
+            - hours: intensidad horaria, solo dígitos.
+
+            Catálogo de cursos:
+            {$catalog}
+            PROMPT;
+        }
 
         return <<<PROMPT
-        Recibes {$documentDescription}. Extrae únicamente la información que aparece en el documento; no la inventes ni la deduzcas.
-        - Fechas en formato AAAA-MM-DD. Si el documento no indica una fecha, deja el campo vacío.
-        - Números de documento de identidad solo con dígitos.
-        - El monto asegurado en pesos colombianos, solo dígitos, sin puntos ni símbolos.
-        - Si un dato no aparece o no es legible, deja el campo como cadena vacía.
+        Recibes una póliza de responsabilidad civil de un trabajador de la salud en Colombia, o un certificado equivalente (por ejemplo, de FEPASDE).
+        {$rules}
+        - insurer: la aseguradora o entidad que expide la póliza o el certificado.
+        - insured_name e insured_document: los datos del asegurado (el profesional de la salud), no del tomador si es una empresa.
+        - insured_amount: el valor asegurado principal de responsabilidad civil, solo dígitos. amount_unit: "COP" si está en pesos o "SMMLV" si está expresado en salarios mínimos.
+        - issued_at: fecha de expedición del documento.
+        - valid_from y valid_until: inicio y fin de la vigencia del seguro (si es un certificado, la fecha hasta la que es válido va en valid_until).
+        - profession: profesión, especialidad u oficio asegurado.
         PROMPT;
     }
 
@@ -130,24 +260,16 @@ class ClaudeHabilitationDocumentExtractor implements HabilitationDocumentExtract
             $properties[$field] = ['type' => 'string'];
         }
 
+        if ($kind === 'policy') {
+            $properties['amount_unit'] = ['type' => 'string', 'enum' => ['COP', 'SMMLV', '']];
+        }
+
         return [
             'type' => 'object',
             'properties' => $properties,
             'required' => self::FIELDS[$kind],
             'additionalProperties' => false,
         ];
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function fileBlock(string $mime, string $base64): array
-    {
-        if ($mime === 'application/pdf') {
-            return ['type' => 'document', 'source' => ['type' => 'base64', 'media_type' => $mime, 'data' => $base64]];
-        }
-
-        return ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $mime, 'data' => $base64]];
     }
 
     /**
@@ -163,14 +285,41 @@ class ClaudeHabilitationDocumentExtractor implements HabilitationDocumentExtract
 
             $normalized[$field] = match (true) {
                 $value === '' => null,
-                in_array($field, ['issued_at', 'expires_at'], true) => $this->normalizeDate($value),
-                $field === 'insured_amount' => ($digits = preg_replace('/\D/', '', $value)) !== '' ? (int) $digits : null,
+                in_array($field, ['issued_at', 'expires_at', 'valid_from', 'valid_until'], true) => $this->normalizeDate($value),
+                $field === 'insured_amount' => $this->normalizeAmount($value),
+                in_array($field, ['hours', 'course_prosanet_id'], true) => ($digits = preg_replace('/\D/', '', $value)) !== '' ? (int) $digits : null,
                 in_array($field, ['holder_document', 'insured_document'], true) => preg_replace('/\D/', '', $value) ?: null,
                 default => $value,
             };
         }
 
+        if ($kind === 'course' && $normalized['course_prosanet_id'] === 0) {
+            $normalized['course_prosanet_id'] = null;
+        }
+
+        if ($kind === 'policy') {
+            $normalized['issued_at'] ??= $normalized['valid_from'];
+            $normalized['expires_at'] = $normalized['valid_until'];
+
+            if ($normalized['amount_unit'] === 'SMMLV' && $normalized['insured_amount'] !== null) {
+                $normalized['insured_amount_smmlv'] = $normalized['insured_amount'];
+                $normalized['insured_amount'] = $normalized['insured_amount'] * (int) config('habilitation.smmlv');
+            }
+        }
+
         return $normalized;
+    }
+
+    /**
+     * Monto en pesos sin decimales: "$ ***600,000,000.00" → 600000000; "400.000.000" → 400000000.
+     */
+    private function normalizeAmount(string $value): ?int
+    {
+        $clean = preg_replace('/[^\d.,]/', '', $value) ?? '';
+        $clean = preg_replace('/[.,]\d{1,2}$/', '', $clean) ?? $clean;
+        $digits = preg_replace('/\D/', '', $clean) ?? '';
+
+        return $digits !== '' ? (int) $digits : null;
     }
 
     private function normalizeDate(string $value): ?string

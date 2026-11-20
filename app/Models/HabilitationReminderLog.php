@@ -13,6 +13,8 @@ class HabilitationReminderLog extends Model
 
     public const STAGE_WEEKLY_DIGEST = 'weekly_digest';
 
+    public const STAGE_MISSING_MONTHLY = 'missing_monthly';
+
     protected $fillable = [
         'habilitation_expiration_id',
         'stage',

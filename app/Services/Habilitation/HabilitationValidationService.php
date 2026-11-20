@@ -3,6 +3,7 @@
 namespace App\Services\Habilitation;
 
 use App\Enums\HabilitationDocumentKind;
+use App\Models\HabilitationCourseType;
 use App\Models\HabilitationDocument;
 use Carbon\Carbon;
 
@@ -25,7 +26,7 @@ class HabilitationValidationService
         $holderName = $data[$isCourse ? 'holder_name' : 'insured_name'] ?? null;
 
         if (blank($holderDocument)) {
-            $issues[] = $this->issue('missing_document', 'No se identificó el número de documento del titular.');
+            $issues[] = $this->issue('missing_document', 'El documento no muestra el número de identificación del titular; verifica el nombre antes de aprobar.');
         } elseif ($this->digits($holderDocument) !== $this->digits($document->document_number)) {
             $issues[] = $this->issue('document_mismatch', 'El número de documento no corresponde al afiliado.');
         }
@@ -57,7 +58,9 @@ class HabilitationValidationService
     public function enrich(HabilitationDocument $document, array $data): array
     {
         if ($document->kind === HabilitationDocumentKind::Course) {
-            $courseType = $this->catalog->matchCourseType($data['course_name'] ?? null);
+            $courseType = $this->resolveCourseType($data);
+            $data['course_prosanet_id'] = $courseType?->prosanet_id;
+            $data['course_name_catalog'] = $courseType?->name;
             $data['course_type_code'] = $courseType?->code;
 
             $issuedAt = $this->date($data['issued_at'] ?? null);
@@ -68,6 +71,9 @@ class HabilitationValidationService
 
             return $data;
         }
+
+        $data['expires_at'] = $data['valid_until'] ?? $data['expires_at'] ?? null;
+        $data['issued_at'] = $data['issued_at'] ?? $data['valid_from'] ?? null;
 
         $insurer = $this->catalog->matchInsurer($data['insurer'] ?? null);
         $data['insurer_canonical'] = $insurer?->name;
@@ -82,7 +88,7 @@ class HabilitationValidationService
      */
     private function courseIssues(array $data): array
     {
-        $courseType = $this->catalog->matchCourseType($data['course_name'] ?? null);
+        $courseType = $this->resolveCourseType($data);
 
         if (! $courseType) {
             return [$this->issue('unknown_course', 'El curso no está en el catálogo de cursos de habilitación.')];
@@ -93,6 +99,17 @@ class HabilitationValidationService
         }
 
         return [];
+    }
+
+    /**
+     * Curso del catálogo oficial: por el id de ProSanet elegido en la extracción o, en su defecto, por nombre y alias.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function resolveCourseType(array $data): ?HabilitationCourseType
+    {
+        return $this->catalog->courseTypeByProsanetId(isset($data['course_prosanet_id']) ? (int) $data['course_prosanet_id'] : null)
+            ?? $this->catalog->matchCourseType($data['course_name'] ?? null);
     }
 
     /**

@@ -25,7 +25,7 @@ class SendHabilitationWeeklyDigestCommand extends Command
         $today = $this->option('date') ? Carbon::createFromFormat('Y-m-d', $this->option('date'))->startOfDay() : today();
         $result = $service->sendWeeklyDigest($today, (bool) $this->option('dry-run'));
 
-        $this->info("Destinatarios: {$result['recipients']}. Vencidos: {$result['expired']}. Próximos a vencer: {$result['upcoming']}.");
+        $this->info("Destinatarios: {$result['recipients']}. Vencidos: {$result['expired']}. Próximos a vencer: {$result['upcoming']}. Afiliados con requisitos pendientes: {$result['pending_requirements']}.");
 
         return self::SUCCESS;
     }

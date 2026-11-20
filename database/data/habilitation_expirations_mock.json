@@ -1,9 +1,23 @@
 [
-    {"document_number": "1000000001", "full_name": "AFILIADO DE PRUEBA UNO", "email": "afiliado1@example.com", "kind": "course", "item_name": "Código Fucsia", "expires_in_days": 30},
-    {"document_number": "1000000002", "full_name": "AFILIADO DE PRUEBA DOS", "email": "afiliado2@example.com", "kind": "course", "item_name": "Soporte Vital Básico (RCP)", "expires_in_days": 15},
-    {"document_number": "1000000003", "full_name": "AFILIADO DE PRUEBA TRES", "email": "afiliado3@example.com", "kind": "policy", "item_name": "Seguros del Estado", "expires_in_days": 7},
-    {"document_number": "1000000004", "full_name": "AFILIADO DE PRUEBA CUATRO", "email": "afiliado4@example.com", "kind": "policy", "item_name": "Mapfre", "expires_in_days": 1},
-    {"document_number": "1000000005", "full_name": "AFILIADO DE PRUEBA CINCO", "email": "afiliado5@example.com", "kind": "course", "item_name": "Atención a víctimas de violencia sexual", "expires_in_days": 0},
-    {"document_number": "1000000006", "full_name": "AFILIADO DE PRUEBA SEIS", "email": "afiliado6@example.com", "kind": "policy", "item_name": "Seguros Bolívar", "expires_in_days": -10},
-    {"document_number": "1000000007", "full_name": "AFILIADO DE PRUEBA SIETE", "email": "afiliado7@example.com", "kind": "course", "item_name": "Código Fucsia", "expires_in_days": 120}
+    {"document_number": "1000000001", "full_name": "AFILIADO DE PRUEBA UNO", "email": "afiliado1@example.com", "hospital": "HMFS - BELLO", "process": "AUXILIAR DE ENFERMERIA - URGENCIAS",
+     "items": [
+        {"kind": "course", "item_name": "CODIGO FUCSIA (ATENCION A VICTIMAS DE VIOLENCIA SEXUAL)", "issued_in_days": -700, "expires_in_days": 30},
+        {"kind": "course", "item_name": "HIGIENE DE MANOS", "issued_in_days": -350, "expires_in_days": 380},
+        {"kind": "policy", "item_name": "SEGUROS DEL ESTADO", "expires_in_days": 15}
+     ]},
+    {"document_number": "1000000002", "full_name": "AFILIADO DE PRUEBA DOS", "email": "afiliado2@example.com", "hospital": "HLM - GRUPO 1", "process": "ENFERMERO(A) PROFESIONAL - URGENCIAS",
+     "items": [
+        {"kind": "course", "item_name": "SOPORTE VITAL AVANZADO", "issued_in_days": -723, "expires_in_days": 7},
+        {"kind": "course", "item_name": "GESTION DEL DUELO", "issued_in_days": -400, "expires_in_days": -400}
+     ]},
+    {"document_number": "1000000003", "full_name": "AFILIADO DE PRUEBA TRES", "email": "afiliado3@example.com", "hospital": "HSJDRionegro", "process": "MEDICO(A) GENERAL - URGENCIAS",
+     "items": [
+        {"kind": "course", "item_name": "SOPORTE VITAL AVANZADO", "issued_in_days": -729, "expires_in_days": 1},
+        {"kind": "policy", "item_name": "SURA", "expires_in_days": -10}
+     ]},
+    {"document_number": "1000000004", "full_name": "AFILIADO DE PRUEBA CUATRO", "email": "afiliado4@example.com", "hospital": "HMFS - BELLO", "process": "JEFE DE ENFERMERIA - UCI",
+     "items": [
+        {"kind": "course", "item_name": "UCI", "issued_in_days": -730, "expires_in_days": 0}
+     ]},
+    {"document_number": "1000000005", "full_name": "AFILIADO DE PRUEBA CINCO", "email": "afiliado5@example.com", "hospital": "VENANCIO", "process": "AUXILIAR DE FARMACIA", "items": []}
 ]

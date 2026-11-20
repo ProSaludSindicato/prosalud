@@ -48,7 +48,8 @@ class HabilitationDocumentFactory extends Factory
             'status' => HabilitationDocumentStatus::PreValidated,
             'extraction_status' => HabilitationExtractionStatus::Completed,
             'extracted_data' => $data ?: [
-                'course_name' => 'Código Fucsia',
+                'course_prosanet_id' => 4,
+                'course_name' => 'CODIGO FUCSIA (ATENCION A VICTIMAS DE VIOLENCIA SEXUAL)',
                 'issued_at' => now()->subMonth()->toDateString(),
                 'expires_at' => now()->addYear()->toDateString(),
             ],

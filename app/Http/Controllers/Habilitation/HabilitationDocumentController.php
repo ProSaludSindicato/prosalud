@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Habilitation;
 
+use App\Enums\HabilitationDocumentKind;
 use App\Enums\HabilitationDocumentStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Habilitation\ApproveHabilitationDocumentRequest;
@@ -87,6 +88,13 @@ class HabilitationDocumentController extends Controller
     {
         if (! $document->status->isReviewable()) {
             return $this->notReviewable();
+        }
+
+        if ($document->kind === HabilitationDocumentKind::Course && blank($document->effectiveData()['course_prosanet_id'] ?? null)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Selecciona el curso del catálogo de ProSanet antes de aprobar; es necesario para la exportación.',
+            ], 422);
         }
 
         $this->documentService->approve($document, $request->user(), $request->validated('notes'));

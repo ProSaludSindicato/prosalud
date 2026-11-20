@@ -8,11 +8,10 @@ use App\Services\ProSanetAfiliadoMapper;
 use App\Services\ProSanetApiService;
 
 /**
- * Vencimientos desde la API de ProSanet.
+ * Afiliados, cursos y póliza desde la API de ProSanet (employees-api/detail).
  *
- * Pólizas: usa los campos ya expuestos por employees-api/detail (policy_expiration_date, policy_issuer).
- * Cursos: TODO pendiente de que ProSalud comparta el endpoint y la estructura; por ahora se lee
- * una lista "courses" con name/expiration_date si llega en el detalle.
+ * Cursos: lista "courses" con name, expedition_date, expiration_date y status.
+ * Póliza: campos policy_expiration_date y policy_issuer de la información laboral.
  */
 class ProSanetHabilitationExpirationSource implements HabilitationExpirationSource
 {
@@ -31,8 +30,8 @@ class ProSanetHabilitationExpirationSource implements HabilitationExpirationSour
             $response = $this->proSanetApiService->getDetail(['page' => $page, 'per-page' => self::PER_PAGE]);
 
             foreach ($response['items'] ?? [] as $item) {
-                if (is_array($item)) {
-                    yield from $this->mapItem($item);
+                if (is_array($item) && ($record = $this->mapItem($item)) !== null) {
+                    yield $record;
                 }
             }
 
@@ -43,39 +42,52 @@ class ProSanetHabilitationExpirationSource implements HabilitationExpirationSour
 
     /**
      * @param  array<string, mixed>  $item
-     * @return iterable<array<string, mixed>>
+     * @return array<string, mixed>|null
      */
-    private function mapItem(array $item): iterable
+    private function mapItem(array $item): ?array
     {
         $afiliado = $this->mapper->mapDetailItemToAfiliadoFull($item);
 
         if (blank($afiliado['documento'] ?? null)) {
-            return;
+            return null;
         }
 
-        $base = [
-            'document_type' => $afiliado['tipo_documento'] ?? null,
-            'document_number' => (string) $afiliado['documento'],
-            'full_name' => trim(($afiliado['nombres'] ?? '').' '.($afiliado['apellidos'] ?? '')) ?: null,
-            'email' => $afiliado['correo_personal'] ?? null,
-        ];
+        $convenios = collect($this->mapper->mapDetailItemToConveniosFull($item, $afiliado['documento']));
+        $convenio = $convenios->firstWhere('estado', 'Activo');
+        $items = [];
 
         if (filled($afiliado['fecha_vencimiento_poliza'] ?? null)) {
-            yield $base + [
+            $items[] = [
                 'kind' => HabilitationDocumentKind::Policy->value,
                 'item_name' => $afiliado['emisor_poliza'] ?: 'Póliza de responsabilidad civil',
+                'issued_at' => null,
                 'expires_at' => $afiliado['fecha_vencimiento_poliza'],
+                'source_status' => null,
             ];
         }
 
         foreach ($item['courses'] ?? [] as $course) {
-            if (is_array($course) && filled($course['expiration_date'] ?? null) && filled($course['name'] ?? null)) {
-                yield $base + [
+            if (is_array($course) && filled($course['name'] ?? null) && filled($course['expiration_date'] ?? null)) {
+                $items[] = [
                     'kind' => HabilitationDocumentKind::Course->value,
-                    'item_name' => (string) $course['name'],
+                    'item_name' => trim((string) $course['name']),
+                    'issued_at' => $course['expedition_date'] ?? null,
                     'expires_at' => (string) $course['expiration_date'],
+                    'source_status' => $course['status'] ?? null,
                 ];
             }
         }
+
+        return [
+            'affiliate' => [
+                'document_type' => $afiliado['tipo_documento'] ?? null,
+                'document_number' => (string) $afiliado['documento'],
+                'full_name' => trim(($afiliado['nombres'] ?? '').' '.($afiliado['apellidos'] ?? '')) ?: null,
+                'email' => $afiliado['correo_personal'] ?? null,
+                'hospital' => $convenio['cliente'] ?? null,
+                'process' => $convenio['proceso'] ?? null,
+            ],
+            'items' => $items,
+        ];
     }
 }

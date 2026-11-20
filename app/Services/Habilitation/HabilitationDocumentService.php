@@ -29,7 +29,7 @@ class HabilitationDocumentService
     /**
      * Registra un documento cargado por el afiliado y lo envía a procesamiento.
      *
-     * @param  array{document_type: string, document_number: string, full_name: ?string, email: ?string, process: ?string}  $affiliate
+     * @param  array{document_type: string, document_number: string, full_name: ?string, email: ?string, process: ?string, hospital?: ?string}  $affiliate
      */
     public function store(array $affiliate, HabilitationDocumentKind $kind, UploadedFile $file): HabilitationDocument
     {

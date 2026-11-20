@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class HabilitationCourseType extends Model
 {
@@ -12,6 +13,7 @@ class HabilitationCourseType extends Model
     use HasFactory;
 
     protected $fillable = [
+        'prosanet_id',
         'name',
         'code',
         'aliases',
@@ -23,6 +25,7 @@ class HabilitationCourseType extends Model
     protected function casts(): array
     {
         return [
+            'prosanet_id' => 'integer',
             'aliases' => 'array',
             'has_expiration' => 'boolean',
             'validity_months' => 'integer',
@@ -36,6 +39,19 @@ class HabilitationCourseType extends Model
     public function scopeActive(Builder $query): void
     {
         $query->where('is_active', true);
+    }
+
+    /**
+     * Etiqueta del curso tal como la espera la importación de ProSanet ("id:NOMBRE").
+     */
+    public function prosanetLabel(): string
+    {
+        return $this->prosanet_id ? "{$this->prosanet_id}:{$this->name}" : $this->name;
+    }
+
+    public function requirementProfiles(): BelongsToMany
+    {
+        return $this->belongsToMany(HabilitationRequirementProfile::class, 'habilitation_profile_course_type');
     }
 
     /**

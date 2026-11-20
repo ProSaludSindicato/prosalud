@@ -25,6 +25,9 @@
         <env name="DB_CONNECTION" value="mysql"/>
         <env name="DB_DATABASE" value="prosalud-test"/>
         <env name="MAIL_MAILER" value="array"/>
+        <env name="HABILITATION_STORAGE_DISK" value="prosalud-private" force="true"/>
+        <env name="HABILITATION_EXTRACTOR" value="mock" force="true"/>
+        <env name="HABILITATION_EXPIRATION_SOURCE" value="mock" force="true"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>

@@ -14,7 +14,7 @@ class HabilitationWeeklyDigest extends Mailable
     use Queueable, SerializesModels;
 
     /**
-     * @param  array{expired: int, upcoming: int, pending_review: int, pending_export: int}  $summary
+     * @param  array{expired: int, upcoming: int, pending_review: int, pending_export: int, pending_requirements?: int}  $summary
      */
     public function __construct(public array $summary, public string $spreadsheet, public string $fileName) {}
 

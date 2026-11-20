@@ -29,8 +29,8 @@ class HabilitationDocumentUploadTest extends TestCase
         Queue::fake();
 
         $this->mock(HabilitationAffiliateProfileService::class)
-            ->shouldReceive('resolveProcess')
-            ->andReturn('AUXILIAR DE ENFERMERIA');
+            ->shouldReceive('resolve')
+            ->andReturn(['process' => 'AUXILIAR DE ENFERMERIA', 'hospital' => 'HMFS - BELLO']);
     }
 
     private function affiliateToken(string $documentNumber = '1234567'): string
@@ -69,6 +69,7 @@ class HabilitationDocumentUploadTest extends TestCase
         $document = HabilitationDocument::query()->first();
         $this->assertSame('1234567', $document->document_number);
         $this->assertSame('AUXILIAR DE ENFERMERIA', $document->process);
+        $this->assertSame('HMFS - BELLO', $document->hospital);
         $this->assertSame(HabilitationDocumentStatus::Received, $document->status);
         Storage::disk('prosalud-private')->assertExists($document->file_path);
         $this->assertDatabaseHas('habilitation_document_logs', ['habilitation_document_id' => $document->id, 'action' => 'uploaded']);

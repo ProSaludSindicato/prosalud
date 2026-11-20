@@ -29,14 +29,46 @@ return [
 
     'mock_expirations_path' => database_path('data/habilitation_expirations_mock.json'),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Extracción
+    |--------------------------------------------------------------------------
+    |
+    | Si el PDF tiene capa de texto se envía solo el texto de las primeras
+    | páginas (más barato y preciso); si no (escaneo) o es imagen, se envía el
+    | archivo para lectura visual. Los modelos de fallback_models aceptan el
+    | parámetro fallbacks "default" de la API (Haiku no lo admite).
+    |
+    */
+
+    'extraction_pages' => (int) env('HABILITATION_EXTRACTION_PAGES', 3),
+
+    'min_text_chars' => 200,
+
+    'fallback_models' => ['claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5'],
+
+    /*
+    | Salario mínimo mensual vigente, para convertir montos expresados en SMMLV
+    | (por ejemplo, certificados FEPASDE). Confirmar el valor de cada año.
+    */
+
+    'smmlv' => (int) env('HABILITATION_SMMLV', 1750905),
+
     'reminder_stages' => [30, 15, 7, 1, 0],
+
+    /*
+    | Recordatorio mensual de cursos obligatorios faltantes. Apagado por defecto:
+    | activarlo cuando ProSalud valide el checklist, porque alcanza a muchos afiliados.
+    */
+
+    'missing_reminders_enabled' => filter_var(env('HABILITATION_MISSING_REMINDERS_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
 
     'digest_recipients' => array_values(array_filter(array_map(
         'trim',
         explode(',', (string) env('HABILITATION_DIGEST_RECIPIENTS', ''))
     ))),
 
-    'storage_disk' => 'prosalud-private',
+    'storage_disk' => env('HABILITATION_STORAGE_DISK', 'prosalud-private'),
 
     'max_file_size_kb' => (int) env('HABILITATION_MAX_FILE_SIZE_KB', 10240),
 

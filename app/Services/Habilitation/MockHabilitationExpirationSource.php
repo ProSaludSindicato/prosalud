@@ -6,10 +6,10 @@ use App\Contracts\HabilitationExpirationSource;
 use Illuminate\Support\Facades\File;
 
 /**
- * Fuente simulada de vencimientos mientras no se tenga el endpoint de cursos de ProSanet.
+ * Fuente simulada de vencimientos para pruebas locales sin ProSanet.
  *
- * Lee un archivo JSON donde cada registro indica "expires_in_days" relativo a hoy,
- * para que los recordatorios siempre tengan casos de prueba vigentes.
+ * Lee un archivo JSON con afiliados; las fechas se indican en días relativos a hoy
+ * ("issued_in_days", "expires_in_days") para que siempre haya casos vigentes.
  */
 class MockHabilitationExpirationSource implements HabilitationExpirationSource
 {
@@ -23,17 +23,23 @@ class MockHabilitationExpirationSource implements HabilitationExpirationSource
             return [];
         }
 
-        $records = json_decode(File::get($path), true) ?? [];
-
-        foreach ($records as $record) {
+        foreach (json_decode(File::get($path), true) ?? [] as $record) {
             yield [
-                'document_type' => $record['document_type'] ?? 'CC',
-                'document_number' => (string) $record['document_number'],
-                'full_name' => $record['full_name'] ?? null,
-                'email' => $record['email'] ?? null,
-                'kind' => $record['kind'],
-                'item_name' => $record['item_name'],
-                'expires_at' => now()->addDays((int) $record['expires_in_days'])->toDateString(),
+                'affiliate' => [
+                    'document_type' => $record['document_type'] ?? 'CC',
+                    'document_number' => (string) $record['document_number'],
+                    'full_name' => $record['full_name'] ?? null,
+                    'email' => $record['email'] ?? null,
+                    'hospital' => $record['hospital'] ?? null,
+                    'process' => $record['process'] ?? null,
+                ],
+                'items' => array_map(fn (array $item) => [
+                    'kind' => $item['kind'],
+                    'item_name' => $item['item_name'],
+                    'issued_at' => isset($item['issued_in_days']) ? now()->addDays((int) $item['issued_in_days'])->toDateString() : null,
+                    'expires_at' => now()->addDays((int) $item['expires_in_days'])->toDateString(),
+                    'source_status' => $item['status'] ?? null,
+                ], $record['items'] ?? []),
             ];
         }
     }

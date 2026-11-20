@@ -5,9 +5,14 @@ namespace App\Contracts;
 interface HabilitationExpirationSource
 {
     /**
-     * Vencimientos de cursos y pólizas registrados para los afiliados.
+     * Afiliados con su convenio activo (hospital y cargo) y los cursos y póliza registrados.
      *
-     * @return iterable<array{document_type: ?string, document_number: string, full_name: ?string, email: ?string, kind: string, item_name: string, expires_at: string}>
+     * Las fechas van en formato Y-m-d; issued_at y source_status pueden ser null.
+     *
+     * @return iterable<array{
+     *     affiliate: array{document_type: ?string, document_number: string, full_name: ?string, email: ?string, hospital: ?string, process: ?string},
+     *     items: list<array{kind: string, item_name: string, issued_at: ?string, expires_at: string, source_status: ?string}>
+     * }>
      */
     public function fetch(): iterable;
 }

@@ -4,13 +4,18 @@ namespace App\Services\Habilitation;
 
 use App\Enums\HabilitationDocumentKind;
 use App\Enums\HabilitationDocumentStatus;
+use App\Models\HabilitationAffiliateSnapshot;
+use App\Models\HabilitationCourseType;
 use App\Models\HabilitationDocument;
 use App\Models\HabilitationExpiration;
 use App\Models\HabilitationExportBatch;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
@@ -23,11 +28,9 @@ use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
  */
 class HabilitationExcelExportService
 {
-    private const BATCH_HEADERS = [
-        'Tipo documento', 'Número documento', 'Nombre completo', 'Proceso', 'Tipo',
-        'Curso / Aseguradora', 'Número póliza', 'Monto asegurado', 'Fecha expedición', 'Fecha vencimiento',
-        'Aprobado por', 'Fecha aprobación', 'Radicado',
-    ];
+    private const TEMPLATE_PATH = 'templates/habilitation/Formato_Importacion_Cursos.xlsx';
+
+    private const POLICY_PROSANET_ID = 46;
 
     public function __construct(private HabilitationDocumentService $documentService) {}
 
@@ -69,11 +72,12 @@ class HabilitationExcelExportService
     }
 
     /**
-     * Excel con los vencimientos vencidos y próximos (resumen semanal).
+     * Excel del resumen semanal: vencimientos vencidos y próximos, y afiliados con cursos obligatorios pendientes.
      *
      * @param  Collection<int, HabilitationExpiration>  $expirations
+     * @param  Collection<int, array{snapshot: HabilitationAffiliateSnapshot, compliance: array<string, mixed>}>|null  $pendingRequirements
      */
-    public function expirationsSpreadsheet(Collection $expirations): string
+    public function expirationsSpreadsheet(Collection $expirations, ?Collection $pendingRequirements = null): string
     {
         $spreadsheet = new Spreadsheet;
         $sheet = $spreadsheet->getActiveSheet();
@@ -92,43 +96,80 @@ class HabilitationExcelExportService
 
         $this->fillSheet($sheet, ['Tipo documento', 'Número documento', 'Nombre', 'Correo', 'Tipo', 'Curso / Aseguradora', 'Vence', 'Días restantes'], $rows);
 
+        if ($pendingRequirements !== null) {
+            $pendingSheet = $spreadsheet->createSheet();
+            $pendingSheet->setTitle('Requisitos pendientes');
+            $statusLabels = [HabilitationComplianceService::STATUS_MISSING => 'Faltante', HabilitationComplianceService::STATUS_EXPIRED => 'Vencido'];
+
+            $pendingRows = $pendingRequirements->flatMap(fn (array $row) => collect($row['compliance']['items'])
+                ->whereIn('status', HabilitationComplianceService::PENDING_STATUSES)
+                ->map(fn (array $item) => [
+                    $row['snapshot']->document_number,
+                    $row['snapshot']->full_name,
+                    $row['snapshot']->hospital,
+                    $row['snapshot']->process,
+                    $row['compliance']['profile']['name'] ?? '',
+                    "{$item['course_prosanet_id']}:{$item['course_name']}",
+                    $statusLabels[$item['status']] ?? $item['status'],
+                    $item['expires_at'] ? Carbon::parse($item['expires_at'])->format('d/m/Y') : '',
+                ]))->values()->all();
+
+            $this->fillSheet($pendingSheet, ['Número documento', 'Nombre', 'Hospital', 'Cargo', 'Perfil', 'Curso', 'Estado', 'Venció'], $pendingRows);
+        }
+
+        $spreadsheet->setActiveSheetIndex(0);
+
         return $this->render($spreadsheet);
     }
 
     /**
+     * Lote en el formato de importación de ProSanet: hoja "Datos" con documento, curso ("id:NOMBRE"),
+     * fecha de expedición y de vencimiento (dd/mm/aaaa, como texto). Las pólizas se cargan como el
+     * curso 46 con su vigencia; los cursos sin vencimiento repiten la fecha de expedición.
+     *
      * @param  Collection<int, HabilitationDocument>  $documents
      */
     private function batchSheet(Collection $documents): Spreadsheet
     {
-        $spreadsheet = new Spreadsheet;
-        $sheet = $spreadsheet->getActiveSheet();
-        $sheet->setTitle('Documentos aprobados');
+        $spreadsheet = IOFactory::load(resource_path(self::TEMPLATE_PATH));
+        $sheet = $spreadsheet->getSheetByName('Datos') ?? $spreadsheet->getSheet(0);
+        $sheet->removeRow(2, max(1, $sheet->getHighestRow() - 1));
 
-        $rows = $documents->map(function (HabilitationDocument $document) {
-            $data = $document->effectiveData();
-            $isCourse = $document->kind === HabilitationDocumentKind::Course;
+        foreach ($documents->values() as $index => $document) {
+            [$course, $start, $end] = $this->prosanetRow($document);
+            $row = $index + 2;
 
-            return [
-                $document->document_type,
-                $document->document_number,
-                $document->full_name,
-                $document->process,
-                $document->kind->label(),
-                $isCourse ? ($data['course_name'] ?? '') : ($data['insurer_canonical'] ?? $data['insurer'] ?? ''),
-                $isCourse ? '' : ($data['policy_number'] ?? ''),
-                $isCourse ? '' : ($data['insured_amount'] ?? ''),
-                $this->formatDate($data['issued_at'] ?? null),
-                $this->formatDate($data['expires_at'] ?? null) ?: ($isCourse ? 'Sin vencimiento' : ''),
-                $document->reviewer?->name,
-                $document->reviewed_at?->timezone('America/Bogota')->format('d/m/Y H:i'),
-                'HAB-'.str_pad((string) $document->id, 6, '0', STR_PAD_LEFT),
-            ];
-        })->all();
+            foreach (['A' => $document->document_number, 'B' => $course, 'C' => $start, 'D' => $end] as $column => $value) {
+                $sheet->setCellValueExplicit("{$column}{$row}", (string) $value, DataType::TYPE_STRING);
+            }
+        }
 
-        $this->fillSheet($sheet, self::BATCH_HEADERS, $rows);
-        $sheet->getStyle('H2:H'.(count($rows) + 1))->getNumberFormat()->setFormatCode('#,##0');
+        $spreadsheet->setActiveSheetIndex($spreadsheet->getIndex($sheet));
 
         return $spreadsheet;
+    }
+
+    /**
+     * @return array{0: string, 1: string, 2: string}
+     */
+    private function prosanetRow(HabilitationDocument $document): array
+    {
+        $data = $document->effectiveData();
+
+        if ($document->kind === HabilitationDocumentKind::Policy) {
+            $course = HabilitationCourseType::query()->where('prosanet_id', self::POLICY_PROSANET_ID)->first()?->prosanetLabel()
+                ?? self::POLICY_PROSANET_ID.':POLIZA DE RESPONSABILIDAD CIVIL';
+            $start = $this->formatDate($data['valid_from'] ?? $data['issued_at'] ?? null);
+
+            return [$course, $start, $this->formatDate($data['valid_until'] ?? $data['expires_at'] ?? null) ?: $start];
+        }
+
+        $courseType = isset($data['course_prosanet_id'])
+            ? HabilitationCourseType::query()->where('prosanet_id', (int) $data['course_prosanet_id'])->first()
+            : null;
+        $start = $this->formatDate($data['issued_at'] ?? null);
+
+        return [$courseType?->prosanetLabel() ?? (string) ($data['course_name'] ?? ''), $start, $this->formatDate($data['expires_at'] ?? null) ?: $start];
     }
 
     /**
@@ -168,6 +209,6 @@ class HabilitationExcelExportService
 
     private function formatDate(?string $date): string
     {
-        return $date ? \Carbon\Carbon::parse($date)->format('d/m/Y') : '';
+        return $date ? Carbon::parse($date)->format('d/m/Y') : '';
     }
 }

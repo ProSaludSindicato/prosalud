@@ -22,6 +22,7 @@ class HabilitationDocument extends Model
         'full_name',
         'email',
         'process',
+        'hospital',
         'file_disk',
         'file_path',
         'file_original_name',

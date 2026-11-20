@@ -4,11 +4,15 @@ namespace App\Http\Controllers\Habilitation;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Habilitation\HabilitationCourseTypeRequest;
+use App\Http\Requests\Habilitation\HabilitationHospitalRequest;
 use App\Http\Requests\Habilitation\HabilitationInsurerRequest;
 use App\Http\Requests\Habilitation\HabilitationMinInsuredAmountRequest;
+use App\Http\Requests\Habilitation\HabilitationRequirementProfileRequest;
 use App\Models\HabilitationCourseType;
+use App\Models\HabilitationHospital;
 use App\Models\HabilitationInsurer;
 use App\Models\HabilitationMinInsuredAmount;
+use App\Models\HabilitationRequirementProfile;
 use Illuminate\Http\JsonResponse;
 
 /**
@@ -21,9 +25,25 @@ class HabilitationParameterController extends Controller
         return response()->json([
             'success' => true,
             'data' => [
-                'course_types' => HabilitationCourseType::query()->orderBy('name')->get(),
+                'course_types' => HabilitationCourseType::query()->orderByRaw('prosanet_id is null')->orderBy('prosanet_id')->orderBy('name')->get(),
                 'insurers' => HabilitationInsurer::query()->orderBy('name')->get(),
                 'min_insured_amounts' => HabilitationMinInsuredAmount::query()->orderBy('process')->get(),
+                'hospitals' => HabilitationHospital::query()
+                    ->with(['profiles' => fn ($query) => $query->orderBy('name'), 'profiles.courseTypes:id,prosanet_id,name'])
+                    ->orderBy('name')
+                    ->get()
+                    ->map(fn (HabilitationHospital $hospital) => [
+                        'id' => $hospital->id,
+                        'name' => $hospital->name,
+                        'aliases' => $hospital->aliases ?? [],
+                        'profiles' => $hospital->profiles->map(fn (HabilitationRequirementProfile $profile) => [
+                            'id' => $profile->id,
+                            'habilitation_hospital_id' => $hospital->id,
+                            'name' => $profile->name,
+                            'process_aliases' => $profile->process_aliases ?? [],
+                            'course_prosanet_ids' => $profile->courseTypes->pluck('prosanet_id')->filter()->sort()->values(),
+                        ]),
+                    ]),
             ],
         ]);
     }
@@ -83,6 +103,40 @@ class HabilitationParameterController extends Controller
         $minInsuredAmount->delete();
 
         return $this->deleted();
+    }
+
+    public function updateHospital(HabilitationHospitalRequest $request, HabilitationHospital $hospital): JsonResponse
+    {
+        $hospital->update($request->validated());
+
+        return response()->json(['success' => true, 'message' => 'Hospital actualizado.', 'data' => $hospital]);
+    }
+
+    public function storeProfile(HabilitationRequirementProfileRequest $request): JsonResponse
+    {
+        return $this->savedProfile(new HabilitationRequirementProfile, $request, 201);
+    }
+
+    public function updateProfile(HabilitationRequirementProfileRequest $request, HabilitationRequirementProfile $profile): JsonResponse
+    {
+        return $this->savedProfile($profile, $request);
+    }
+
+    public function destroyProfile(HabilitationRequirementProfile $profile): JsonResponse
+    {
+        $profile->delete();
+
+        return $this->deleted();
+    }
+
+    private function savedProfile(HabilitationRequirementProfile $profile, HabilitationRequirementProfileRequest $request, int $status = 200): JsonResponse
+    {
+        $profile->fill($request->safe()->only(['habilitation_hospital_id', 'name', 'process_aliases']))->save();
+        $profile->courseTypes()->sync(
+            HabilitationCourseType::query()->whereIn('prosanet_id', $request->validated('course_prosanet_ids', []))->pluck('id')
+        );
+
+        return response()->json(['success' => true, 'message' => 'Perfil guardado.', 'data' => $profile->load('courseTypes:id,prosanet_id,name')], $status);
     }
 
     private function saved(HabilitationCourseType|HabilitationInsurer|HabilitationMinInsuredAmount $model, int $status = 200): JsonResponse

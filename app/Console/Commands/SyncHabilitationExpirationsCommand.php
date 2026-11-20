@@ -15,13 +15,13 @@ class SyncHabilitationExpirationsCommand extends Command
     /**
      * @var string
      */
-    protected $description = 'Sincroniza los vencimientos de cursos y pólizas de los afiliados desde la fuente configurada';
+    protected $description = 'Sincroniza afiliados (hospital y cargo) y vencimientos de cursos y pólizas desde la fuente configurada';
 
     public function handle(HabilitationReminderService $service): int
     {
         $result = $service->syncExpirations();
 
-        $this->info("Vencimientos sincronizados: {$result['synced']}. Eliminados: {$result['removed']}.");
+        $this->info("Afiliados sincronizados: {$result['affiliates']}. Vencimientos: {$result['synced']}. Eliminados: {$result['removed']}.");
 
         return self::SUCCESS;
     }

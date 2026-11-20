@@ -82,7 +82,7 @@ return [
     */
     'anthropic' => [
         'api_key' => env('ANTHROPIC_API_KEY'),
-        'model' => env('ANTHROPIC_MODEL', 'claude-opus-5-5'),
+        'model' => env('ANTHROPIC_MODEL', 'claude-haiku-5-5'),
         'base_url' => env('ANTHROPIC_BASE_URL', 'https://api.anthropic.com'),
         'timeout' => (int) env('ANTHROPIC_TIMEOUT', 60),
     ],

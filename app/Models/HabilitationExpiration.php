@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\HabilitationDocumentKind;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class HabilitationExpiration extends Model
@@ -18,8 +19,12 @@ class HabilitationExpiration extends Model
         'full_name',
         'email',
         'kind',
+        'habilitation_course_type_id',
         'item_name',
+        'issued_at',
         'expires_at',
+        'has_registered_expiration',
+        'source_status',
         'synced_at',
     ];
 
@@ -27,9 +32,16 @@ class HabilitationExpiration extends Model
     {
         return [
             'kind' => HabilitationDocumentKind::class,
+            'issued_at' => 'date',
             'expires_at' => 'date',
+            'has_registered_expiration' => 'boolean',
             'synced_at' => 'datetime',
         ];
+    }
+
+    public function courseType(): BelongsTo
+    {
+        return $this->belongsTo(HabilitationCourseType::class, 'habilitation_course_type_id');
     }
 
     public function reminderLogs(): HasMany
