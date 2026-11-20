@@ -18,6 +18,7 @@ class HabilitationCourseTypeRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'prosanet_id' => ['nullable', 'integer', 'min:1', Rule::unique('habilitation_course_types', 'prosanet_id')->ignore($this->route('courseType'))],
             'name' => ['required', 'string', 'max:255'],
             'code' => ['required', 'string', 'max:50', Rule::unique('habilitation_course_types', 'code')->ignore($this->route('courseType'))],
             'aliases' => ['nullable', 'array'],
@@ -34,6 +35,7 @@ class HabilitationCourseTypeRequest extends FormRequest
     public function messages(): array
     {
         return [
+            'prosanet_id.unique' => 'Ya existe un curso con ese ID de ProSanet.',
             'name.required' => 'El nombre del curso es obligatorio.',
             'code.required' => 'El código del curso es obligatorio.',
             'code.unique' => 'Ya existe un curso con ese código.',

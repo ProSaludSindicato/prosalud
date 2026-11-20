@@ -52,6 +52,10 @@ class HabilitationParametersTest extends TestCase
         $this->postJson('/api/admin/habilitation/course-types', ['name' => 'Otro', 'code' => 'FUCSIA', 'has_expiration' => false])
             ->assertUnprocessable()->assertJsonValidationErrors('code');
 
+        $this->putJson("/api/admin/habilitation/course-types/{$courseId}", ['prosanet_id' => 4, 'name' => 'Código Fucsia', 'code' => 'FUCSIA', 'has_expiration' => true])->assertOk();
+        $this->postJson('/api/admin/habilitation/course-types', ['prosanet_id' => 4, 'name' => 'Duplicado', 'code' => 'DUP', 'has_expiration' => true])
+            ->assertUnprocessable()->assertJsonValidationErrors('prosanet_id');
+
         $this->postJson('/api/admin/habilitation/insurers', ['name' => 'Mapfre'])->assertCreated();
         $amountId = $this->postJson('/api/admin/habilitation/min-insured-amounts', ['process' => 'JEFE', 'min_amount' => 600_000_000])
             ->assertCreated()->json('data.id');
@@ -62,6 +66,30 @@ class HabilitationParametersTest extends TestCase
             ->assertOk()
             ->assertJsonCount(1, 'data.course_types')
             ->assertJsonCount(1, 'data.insurers');
+    }
+
+    public function test_manager_edits_hospital_aliases_and_requirement_profiles(): void
+    {
+        $this->seed(\Database\Seeders\HabilitationCatalogSeeder::class);
+        $this->actingWith('habilitation.manage');
+        $hospital = \App\Models\HabilitationHospital::query()->where('name', 'RIONEGRO')->firstOrFail();
+
+        $this->putJson("/api/admin/habilitation/hospitals/{$hospital->id}", ['name' => 'RIONEGRO', 'aliases' => ['HSJD', 'RIONEGRO', 'SAN JUAN DE DIOS']])->assertOk();
+        $profileId = $this->postJson('/api/admin/habilitation/profiles', [
+            'habilitation_hospital_id' => $hospital->id,
+            'name' => 'AUX ESTERILIZACION',
+            'process_aliases' => ['AUXILIAR CENTRAL ESTERILIZACION'],
+            'course_prosanet_ids' => [19, 22, 23],
+        ])->assertCreated()->json('data.id');
+
+        $this->assertSame('AUX ESTERILIZACION', app(\App\Services\Habilitation\HabilitationCatalogService::class)->resolveProfile('HSJDRionegro', 'AUXILIAR CENTRAL ESTERILIZACION 1')?->name);
+        $this->getJson('/api/admin/habilitation/parameters')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $profileId, 'course_prosanet_ids' => [19, 22, 23]]);
+
+        $this->postJson('/api/admin/habilitation/profiles', ['habilitation_hospital_id' => $hospital->id, 'name' => 'AUX ESTERILIZACION'])
+            ->assertUnprocessable()->assertJsonValidationErrors('name');
+        $this->deleteJson("/api/admin/habilitation/profiles/{$profileId}")->assertOk();
     }
 
     public function test_viewer_cannot_change_parameters(): void
