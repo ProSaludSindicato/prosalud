@@ -74,6 +74,55 @@ class HabilitationAdminReviewTest extends TestCase
             ->assertJsonCount(1, 'data');
     }
 
+    public function test_documents_are_grouped_by_affiliate_with_the_latest_submission_first(): void
+    {
+        HabilitationDocument::factory()->preValidated()->create(['document_number' => '111', 'full_name' => 'ANA']);
+        HabilitationDocument::factory()->preValidated()->create(['document_number' => '222', 'full_name' => 'LUIS']);
+        HabilitationDocument::factory()->preValidated()->create(['document_number' => '111', 'full_name' => 'ANA']);
+        HabilitationDocument::factory()->approved()->create(['document_number' => '111', 'full_name' => 'ANA']);
+
+        $this->actingAsApiUser($this->userWith('habilitation.view'));
+
+        $this->getJson('/api/admin/habilitation/document-groups')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 2)
+            ->assertJsonPath('data.0.document_number', '111')
+            ->assertJsonPath('data.0.total', 3)
+            ->assertJsonCount(3, 'data.0.documents')
+            ->assertJsonPath('data.0.status_counts.pre_validated', 2)
+            ->assertJsonPath('data.0.status_counts.approved', 1)
+            ->assertJsonPath('data.1.document_number', '222')
+            ->assertJsonCount(1, 'data.1.documents');
+    }
+
+    public function test_grouped_documents_only_include_those_matching_the_filters(): void
+    {
+        HabilitationDocument::factory()->preValidated()->create(['document_number' => '111']);
+        HabilitationDocument::factory()->approved()->create(['document_number' => '111']);
+        HabilitationDocument::factory()->approved()->create(['document_number' => '222']);
+
+        $this->actingAsApiUser($this->userWith('habilitation.view'));
+
+        $this->getJson('/api/admin/habilitation/document-groups?status=pre_validated')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.total', 1)
+            ->assertJsonCount(1, 'data.0.documents')
+            ->assertJsonPath('data.0.documents.0.status', 'pre_validated');
+
+        $this->getJson('/api/admin/habilitation/document-groups?search=222')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.document_number', '222');
+    }
+
+    public function test_grouped_listing_requires_habilitation_permission(): void
+    {
+        $this->actingAsApiUser($this->userWith('requests.view'));
+
+        $this->getJson('/api/admin/habilitation/document-groups')->assertForbidden();
+    }
+
     public function test_viewer_cannot_approve(): void
     {
         $document = HabilitationDocument::factory()->preValidated()->create();

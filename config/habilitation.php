@@ -27,6 +27,19 @@ return [
 
     'expiration_source' => env('HABILITATION_EXPIRATION_SOURCE', 'mock'),
 
+    /*
+     * Horas de vigencia de los datos de ProSanet de un afiliado; al revisar o cargar documentos se consultan de nuevo si son más antiguos.
+     */
+    /*
+     * Cursos equivalentes: [curso con el que se registra => [cursos que también cubre]].
+     * Un certificado de cualquiera de ellos se asigna al primero y cumple cualquiera de los requisitos del grupo.
+     */
+    'course_equivalences' => [
+        48 => [47],
+    ],
+
+    'affiliate_sync_max_age_hours' => (int) env('HABILITATION_AFFILIATE_SYNC_MAX_AGE_HOURS', 12),
+
     'mock_expirations_path' => database_path('data/habilitation_expirations_mock.json'),
 
     /*
@@ -73,6 +86,11 @@ return [
     'max_file_size_kb' => (int) env('HABILITATION_MAX_FILE_SIZE_KB', 10240),
 
     'max_files_per_upload' => 5,
+
+    /*
+     * Archivos que el afiliado puede preparar en un mismo envío desde la página; se suben de a uno por solicitud.
+     */
+    'max_files_per_submission' => (int) env('HABILITATION_MAX_FILES_PER_SUBMISSION', 20),
 
     'upload_path' => env('HABILITATION_UPLOAD_PATH', '/servicios/documentos-habilitacion'),
 

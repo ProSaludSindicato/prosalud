@@ -50,6 +50,36 @@ class HabilitationValidationService
     }
 
     /**
+     * Ajusta el curso sugerido por la IA contrastándolo con el nombre del certificado y el perfil del afiliado.
+     *
+     * Solo se aplica a lo extraído automáticamente; el curso elegido por un revisor no se modifica.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public function resolveExtractedCourse(HabilitationDocument $document, array $data): array
+    {
+        if ($document->kind !== HabilitationDocumentKind::Course) {
+            return $data;
+        }
+
+        $suggested = isset($data['course_prosanet_id']) ? (int) $data['course_prosanet_id'] : null;
+        $course = $this->catalog->resolveCourse(
+            $suggested,
+            $data['course_name'] ?? null,
+            $this->catalog->resolveProfile($document->hospital, $document->process),
+        );
+
+        $data['course_prosanet_id'] = $course?->prosanet_id;
+
+        if ($course && $course->prosanet_id !== $suggested) {
+            $data['course_prosanet_id_suggested'] = $suggested;
+        }
+
+        return $data;
+    }
+
+    /**
      * Completa datos derivables: código del curso, vencimiento calculado por vigencia y nombre canónico de la aseguradora.
      *
      * @param  array<string, mixed>  $data
@@ -90,15 +120,19 @@ class HabilitationValidationService
     {
         $courseType = $this->resolveCourseType($data);
 
+        $issues = filled($data['other_certificates'] ?? null)
+            ? [$this->issue('multiple_certificates', "El archivo contiene más de un certificado ({$data['other_certificates']}); se tomó el primero. Verifica cuál corresponde o pide cargarlos por separado.")]
+            : [];
+
         if (! $courseType) {
-            return [$this->issue('unknown_course', 'El curso no está en el catálogo de cursos de habilitación.')];
+            return [...$issues, $this->issue('unknown_course', 'El curso no está en el catálogo de cursos de habilitación.')];
         }
 
         if ($courseType->has_expiration && blank($data['expires_at'] ?? null)) {
-            return [$this->issue('missing_expiration', 'No se identificó la fecha de vencimiento del curso.')];
+            $issues[] = $this->issue('missing_expiration', 'No se identificó la fecha de vencimiento del curso.');
         }
 
-        return [];
+        return $issues;
     }
 
     /**

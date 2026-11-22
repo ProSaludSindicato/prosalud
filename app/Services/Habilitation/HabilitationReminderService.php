@@ -3,7 +3,6 @@
 namespace App\Services\Habilitation;
 
 use App\Contracts\HabilitationExpirationSource;
-use App\Enums\HabilitationDocumentKind;
 use App\Enums\HabilitationDocumentStatus;
 use App\Mail\HabilitationExpirationReminder;
 use App\Mail\HabilitationMissingRequirementsReminder;
@@ -29,6 +28,7 @@ class HabilitationReminderService
         private HabilitationExcelExportService $excelExportService,
         private HabilitationCatalogService $catalog,
         private HabilitationComplianceService $complianceService,
+        private HabilitationAffiliateSyncService $affiliateSync,
     ) {}
 
     /**
@@ -43,45 +43,8 @@ class HabilitationReminderService
         $synced = 0;
 
         foreach ($this->source->fetch() as $record) {
-            $affiliate = $record['affiliate'];
-
-            HabilitationAffiliateSnapshot::query()->updateOrCreate(
-                ['document_number' => $affiliate['document_number']],
-                [
-                    'document_type' => $affiliate['document_type'],
-                    'full_name' => $affiliate['full_name'],
-                    'email' => $affiliate['email'],
-                    'hospital' => $affiliate['hospital'],
-                    'process' => $affiliate['process'],
-                    'synced_at' => $startedAt,
-                ],
-            );
+            $synced += $this->affiliateSync->store($record, $startedAt);
             $affiliates++;
-
-            foreach ($record['items'] as $item) {
-                $courseType = $item['kind'] === HabilitationDocumentKind::Course->value ? $this->catalog->matchCourseType($item['item_name']) : null;
-
-                HabilitationExpiration::query()->updateOrCreate(
-                    [
-                        'document_number' => $affiliate['document_number'],
-                        'kind' => $item['kind'],
-                        'item_name' => $item['item_name'],
-                    ],
-                    [
-                        'document_type' => $affiliate['document_type'],
-                        'full_name' => $affiliate['full_name'],
-                        'email' => $affiliate['email'],
-                        'habilitation_course_type_id' => $courseType?->id,
-                        'issued_at' => $item['issued_at'],
-                        'expires_at' => $item['expires_at'],
-                        // ProSanet registra los cursos sin vencimiento con la misma fecha de expedición y vencimiento.
-                        'has_registered_expiration' => $item['issued_at'] === null || $item['issued_at'] !== $item['expires_at'],
-                        'source_status' => $item['source_status'],
-                        'synced_at' => $startedAt,
-                    ],
-                );
-                $synced++;
-            }
         }
 
         $removed = HabilitationExpiration::query()->where('synced_at', '<', $startedAt)->delete();

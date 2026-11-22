@@ -109,6 +109,73 @@ class HabilitationComplianceService
     }
 
     /**
+     * Checklist del afiliado para la revisión: el cumplimiento oficial (ProSanet + aprobados) junto con el documento
+     * cargado en la plataforma que cubre cada requisito, para identificar qué está en revisión y qué falta.
+     *
+     * @param  Collection<int, HabilitationDocument>  $documents  Documentos del afiliado en cualquier estado.
+     * @return array{
+     *     profile: array{id: int, name: string, hospital: string}|null,
+     *     items: list<array{course_prosanet_id: ?int, course_name: string, status: string, expires_at: ?string, source: ?string, document_id: ?int, document_status: ?string}>,
+     *     required: int, compliant: int, percent: ?int, pending: int, in_review: int, missing: int, extra_document_ids: list<int>, prosanet_synced_at: ?string
+     * }
+     */
+    public function checklistFor(string $documentNumber, Collection $documents, ?HabilitationAffiliateSnapshot $snapshot = null): array
+    {
+        $latest = $documents->sortByDesc('id')->first();
+        $snapshot ??= HabilitationAffiliateSnapshot::query()->where('document_number', $documentNumber)->first();
+        $snapshot ??= new HabilitationAffiliateSnapshot(['document_number' => $documentNumber]);
+        $snapshot->hospital ??= $latest?->hospital;
+        $snapshot->process ??= $latest?->process;
+
+        $compliance = $this->forSnapshot(
+            $snapshot,
+            null,
+            $documents->filter(fn (HabilitationDocument $document) => $document->status === HabilitationDocumentStatus::Approved)->values(),
+        );
+
+        $candidates = $documents
+            ->reject(fn (HabilitationDocument $document) => $document->status === HabilitationDocumentStatus::Rejected)
+            ->sortByDesc('id');
+        $matchedIds = [];
+
+        $items = collect($compliance['items'])->map(function (array $item) use ($candidates, &$matchedIds) {
+            // Un documento cubre un solo requisito, salvo los requisitos equivalentes entre sí (p. ej. los dos de sarampión).
+            $document = $candidates->first(fn (HabilitationDocument $candidate) => $this->documentCovers($candidate, $item['course_prosanet_id'])
+                && (! array_key_exists($candidate->id, $matchedIds)
+                    || in_array($matchedIds[$candidate->id], $this->catalog->equivalentProsanetIds($item['course_prosanet_id']), true)));
+
+            if ($document) {
+                $matchedIds[$document->id] ??= $item['course_prosanet_id'];
+            }
+
+            return [...$item, 'document_id' => $document?->id, 'document_status' => $document?->status->value];
+        });
+
+        // Por revisar: requisitos con un documento pendiente de aprobar, sea nuevo o renovación de uno vigente en ProSanet.
+        $reviewStatuses = [HabilitationDocumentStatus::Received->value, HabilitationDocumentStatus::Processing->value, HabilitationDocumentStatus::PreValidated->value, HabilitationDocumentStatus::NeedsReview->value];
+        $hasPendingDocument = fn (array $item) => in_array($item['document_status'], $reviewStatuses, true);
+
+        return [
+            ...$compliance,
+            'items' => $items->all(),
+            'in_review' => $items->filter($hasPendingDocument)->count(),
+            'missing' => $items->filter(fn (array $item) => in_array($item['status'], self::PENDING_STATUSES, true) && ! $hasPendingDocument($item))->count(),
+            'extra_document_ids' => $documents->pluck('id')->diff(array_keys($matchedIds))->values()->all(),
+            'prosanet_synced_at' => $snapshot->exists ? $snapshot->synced_at?->toIso8601String() : null,
+        ];
+    }
+
+    private function documentCovers(HabilitationDocument $document, ?int $courseProsanetId): bool
+    {
+        if ($courseProsanetId === self::POLICY_PROSANET_ID) {
+            return $document->kind === HabilitationDocumentKind::Policy;
+        }
+
+        return $document->kind === HabilitationDocumentKind::Course
+            && in_array((int) ($document->effectiveData()['course_prosanet_id'] ?? 0), $this->catalog->equivalentProsanetIds($courseProsanetId), true);
+    }
+
+    /**
      * @param  Collection<int, HabilitationExpiration>  $expirations
      * @param  Collection<int, HabilitationDocument>  $approved
      * @return array{course_prosanet_id: ?int, course_name: string, status: string, expires_at: ?string, source: ?string}
@@ -116,9 +183,11 @@ class HabilitationComplianceService
     private function itemFor(HabilitationCourseType $course, Collection $expirations, Collection $approved, CarbonInterface $today): array
     {
         $isPolicy = $course->prosanet_id === self::POLICY_PROSANET_ID;
+        $equivalentIds = $this->catalog->equivalentProsanetIds($course->prosanet_id);
+        $equivalentCourseIds = $this->catalog->courseTypes()->whereIn('prosanet_id', $equivalentIds)->pluck('id')->push($course->id)->all();
 
         $candidates = $expirations
-            ->filter(fn (HabilitationExpiration $expiration) => $expiration->habilitation_course_type_id === $course->id
+            ->filter(fn (HabilitationExpiration $expiration) => in_array($expiration->habilitation_course_type_id, $equivalentCourseIds, true)
                 || ($isPolicy && $expiration->kind === HabilitationDocumentKind::Policy))
             ->map(fn (HabilitationExpiration $expiration) => [
                 'expires_at' => $expiration->expires_at,
@@ -129,7 +198,7 @@ class HabilitationComplianceService
         $approved
             ->filter(fn (HabilitationDocument $document) => $isPolicy
                 ? $document->kind === HabilitationDocumentKind::Policy
-                : (int) ($document->effectiveData()['course_prosanet_id'] ?? 0) === $course->prosanet_id)
+                : in_array((int) ($document->effectiveData()['course_prosanet_id'] ?? 0), $equivalentIds, true))
             ->each(function (HabilitationDocument $document) use (&$candidates) {
                 $expiresAt = $document->effectiveData()['expires_at'] ?? null;
                 $candidates->push([

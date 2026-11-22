@@ -23,18 +23,18 @@ class HabilitationCatalogSeeder extends Seeder
         $courses = [
             [1, 'SOPORTE VITAL BASICO', ['RCP BASICO', 'BLS', 'SOPORTE VITAL BASICO']],
             [2, 'SOPORTE VITAL AVANZADO', ['ACLS', 'RCP AVANZADO']],
-            [3, 'AIEPI CLINICO (ATENCION INTEGRADA A LAS ENFERMEDADES PREVALENTES DE LA INFANCIA)', []],
+            [3, 'AIEPI CLINICO (ATENCION INTEGRADA A LAS ENFERMEDADES PREVALENTES DE LA INFANCIA)', ['AIEPI']],
             [4, 'CODIGO FUCSIA (ATENCION A VICTIMAS DE VIOLENCIA SEXUAL)', ['FUCSIA', 'VIOLENCIA SEXUAL']],
-            [5, 'IAMI (INSTITUCIONES AMIGAS DE LA MUJER Y LA INFANCIA)', []],
+            [5, 'IAMI (INSTITUCIONES AMIGAS DE LA MUJER Y LA INFANCIA)', ['IAMI']],
             [6, 'ADMINISTRACION DE MEDICAMENTOS', []],
-            [7, 'TOMA DE MUESTRAS DE LABORATORIO', []],
+            [7, 'TOMA DE MUESTRAS DE LABORATORIO', ['MUESTRAS DE LABORATORIO']],
             [8, 'TOMA DE MUESTRAS DE CITOLOGIA', []],
             [9, 'SEDACION', []],
             [10, 'RADIOPROTECCION (PROTECCION RADIOLOGICA)', ['PROTECCION RADIOLOGICA']],
             [11, 'TRANSFUSION SANGUINEA', []],
-            [12, 'GESTION DEL DUELO', []],
+            [12, 'GESTION DEL DUELO', ['DUELO']],
             [13, 'CUIDADOS DEL DONANTE', []],
-            [14, 'ATENCION INTEGRAL EN SALUD  A VICTIMAS DE ATAQUES CON ACIDOS O AGENTES QUIMICOS', []],
+            [14, 'ATENCION INTEGRAL EN SALUD  A VICTIMAS DE ATAQUES CON ACIDOS O AGENTES QUIMICOS', ['AGENTES QUIMICOS', 'ATAQUES CON ACIDOS']],
             [15, 'MHGAP (FARMACODEPENDIENTES)', []],
             [16, 'CAMILLERO HOSPITALARIO', []],
             [17, 'OPERADOR DE VEHICULOS DE EMERGENCIA', []],
@@ -47,7 +47,7 @@ class HabilitationCatalogSeeder extends Seeder
             [24, 'LUCHA CONTRA LA CORRUPCION', ['ANTICORRUPCION']],
             [25, 'ENFERMEDADES TRANSMITIDAS POR VECTORES', []],
             [26, 'UCI', ['UNIDAD DE CUIDADOS INTENSIVOS']],
-            [27, 'SEGURIDAD DEL PACIENTE', []],
+            [27, 'SEGURIDAD DEL PACIENTE', ['SEGURIDAD CLINICA DEL PACIENTE']],
             [28, 'CODIGO ROJO', []],
             [29, 'DENGUE', []],
             [30, 'TRIAGE', []],
@@ -68,7 +68,7 @@ class HabilitationCatalogSeeder extends Seeder
             [45, 'TRANSFUSION', []],
             [46, 'POLIZA DE RESPONSABILIDAD CIVIL', []],
             [47, 'BROTE DE SARAMPION', []],
-            [48, 'RESPUESTA RAPIDA A BROTE DE SARAMPION Y RUBEOLA', []],
+            [48, 'RESPUESTA RAPIDA A BROTE DE SARAMPION Y RUBEOLA', ['SARAMPION Y RUBEOLA', 'BROTE DE SARAMPION']],
             [49, 'DIPLOMADO TELECONSULTA', []],
             [50, 'CODIGO ROJO - HMFS', []],
             [51, 'VACUNACION', []],
@@ -172,10 +172,15 @@ class HabilitationCatalogSeeder extends Seeder
         ];
 
         foreach ($courses as [$prosanetId, $name, $aliases]) {
-            HabilitationCourseType::query()->updateOrCreate(
-                ['prosanet_id' => $prosanetId],
-                ['name' => $name, 'code' => 'PS'.$prosanetId, 'aliases' => $aliases, 'has_expiration' => true, 'is_active' => true],
-            );
+            $course = HabilitationCourseType::query()->firstOrNew(['prosanet_id' => $prosanetId]);
+
+            if (! $course->exists) {
+                $course->fill(['name' => $name, 'code' => 'PS'.$prosanetId, 'has_expiration' => true, 'is_active' => true]);
+            }
+
+            // Los alias se suman a los existentes para no perder los configurados desde Parámetros.
+            $course->aliases = array_values(array_unique([...($course->aliases ?? []), ...$aliases]));
+            $course->save();
         }
 
         foreach ($amounts as $process => $amount) {

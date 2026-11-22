@@ -64,6 +64,13 @@ class HabilitationValidationServiceTest extends TestCase
         $this->assertSame([], $this->codes($document, $this->course()));
     }
 
+    public function test_file_with_several_certificates_is_flagged_for_review(): void
+    {
+        $document = HabilitationDocument::factory()->make(['document_number' => '1234567', 'full_name' => 'MARIA PEREZ GOMEZ']);
+
+        $this->assertSame(['multiple_certificates'], $this->codes($document, $this->course(['other_certificates' => 'Curso de Código Fucsia'])));
+    }
+
     public function test_course_detects_unknown_course_document_mismatch_and_expiration(): void
     {
         $document = HabilitationDocument::factory()->make(['document_number' => '1234567', 'full_name' => 'MARIA PEREZ GOMEZ']);

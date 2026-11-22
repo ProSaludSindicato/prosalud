@@ -163,6 +163,7 @@ Route::middleware(['auth.token', 'ensure.api.user'])->prefix('wellness-delivery-
 // Documentos de habilitación (cursos y pólizas) - carga pública del afiliado con token de sesión
 Route::middleware(['throttle:public-endpoints', 'throttle:identity'])->prefix('habilitation')->group(function () {
     Route::get('/catalog', [HabilitationPublicController::class, 'catalog']);
+    Route::get('/me', [HabilitationPublicController::class, 'me']);
     Route::get('/my-documents', [HabilitationPublicController::class, 'myDocuments']);
     Route::get('/my-requirements', [HabilitationPublicController::class, 'myRequirements']);
     Route::post('/documents', [HabilitationPublicController::class, 'store']);
@@ -171,6 +172,8 @@ Route::middleware(['throttle:public-endpoints', 'throttle:identity'])->prefix('h
 // Documentos de habilitación - gestión interna de Talento Humano
 Route::middleware(['auth.token', 'ensure.api.user'])->prefix('admin/habilitation')->group(function () {
     Route::get('/documents', [HabilitationDocumentController::class, 'index'])->middleware('permission:habilitation.view|habilitation.manage');
+    Route::get('/document-groups', [HabilitationDocumentController::class, 'groups'])->middleware('permission:habilitation.view|habilitation.manage');
+    Route::get('/affiliates/{documentNumber}', [HabilitationDocumentController::class, 'affiliate'])->where('documentNumber', '[A-Za-z0-9-]+')->middleware('permission:habilitation.view|habilitation.manage');
     Route::get('/documents/{document}', [HabilitationDocumentController::class, 'show'])->middleware('permission:habilitation.view|habilitation.manage');
     Route::get('/documents/{document}/file', [HabilitationDocumentController::class, 'file'])->middleware('permission:habilitation.view|habilitation.manage');
     Route::put('/documents/{document}', [HabilitationDocumentController::class, 'update'])->middleware('permission:habilitation.manage');

@@ -11,40 +11,57 @@ class HabilitationAffiliateProfileService
     public function __construct(private AfiliadoService $afiliadoService) {}
 
     /**
-     * Proceso (cargo) y hospital (cliente) del convenio activo del afiliado.
+     * Datos del afiliado registrados en ProSanet: nombre, correo de contacto, proceso (cargo) y hospital (cliente) del convenio activo.
      *
-     * Usa el último snapshot sincronizado desde ProSanet y, si no existe, consulta la API.
+     * Usa el último snapshot sincronizado desde ProSanet y, si no existe o está incompleto, consulta la API.
+     * El correo no lo edita el afiliado aquí: si está desactualizado debe solicitar la actualización de datos personales.
      *
-     * @return array{process: ?string, hospital: ?string}
+     * @return array{full_name: ?string, email: ?string, process: ?string, hospital: ?string}
      */
     public function resolve(string $documentType, string $documentNumber): array
     {
         $snapshot = HabilitationAffiliateSnapshot::query()->where('document_number', $documentNumber)->first();
 
-        if ($snapshot && ($snapshot->process || $snapshot->hospital)) {
-            return ['process' => $snapshot->process, 'hospital' => $snapshot->hospital];
+        if ($snapshot && filled($snapshot->email) && ($snapshot->process || $snapshot->hospital)) {
+            return [
+                'full_name' => $snapshot->full_name,
+                'email' => $snapshot->email,
+                'process' => $snapshot->process,
+                'hospital' => $snapshot->hospital,
+            ];
         }
+
+        $fallback = [
+            'full_name' => $snapshot?->full_name,
+            'email' => $snapshot?->email,
+            'process' => $snapshot?->process,
+            'hospital' => $snapshot?->hospital,
+        ];
 
         try {
             $afiliado = $this->afiliadoService->getAfiliadoBasicWithConvenios($documentType, $documentNumber);
         } catch (\Throwable $exception) {
-            Log::warning('No fue posible consultar el convenio del afiliado para documentos de habilitación', [
+            Log::warning('No fue posible consultar el afiliado en ProSanet para documentos de habilitación', [
                 'error' => $exception->getMessage(),
             ]);
 
-            return ['process' => null, 'hospital' => null];
+            return $fallback;
         }
 
         if (! is_array($afiliado)) {
-            return ['process' => null, 'hospital' => null];
+            return $fallback;
         }
 
         $convenios = collect($afiliado['convenios'] ?? []);
         $convenio = $convenios->firstWhere('estado', 'Activo') ?? $convenios->first();
+        $fullName = trim(($afiliado['nombres'] ?? '').' '.($afiliado['apellidos'] ?? ''));
+        $email = trim((string) ($afiliado['correo_personal'] ?? ''));
 
         return [
-            'process' => filled($convenio['proceso'] ?? null) ? (string) $convenio['proceso'] : null,
-            'hospital' => filled($convenio['cliente'] ?? null) && $convenio['cliente'] !== 'SIN ASIGNAR' ? (string) $convenio['cliente'] : null,
+            'full_name' => $fullName !== '' ? $fullName : $fallback['full_name'],
+            'email' => filter_var($email, FILTER_VALIDATE_EMAIL) ? $email : $fallback['email'],
+            'process' => filled($convenio['proceso'] ?? null) ? (string) $convenio['proceso'] : $fallback['process'],
+            'hospital' => filled($convenio['cliente'] ?? null) && $convenio['cliente'] !== 'SIN ASIGNAR' ? (string) $convenio['cliente'] : $fallback['hospital'],
         ];
     }
 }

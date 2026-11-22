@@ -9,6 +9,7 @@ use App\Models\HabilitationCourseType;
 use App\Models\HabilitationDocument;
 use Carbon\Carbon;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -31,7 +32,7 @@ class ClaudeHabilitationDocumentExtractor implements HabilitationDocumentExtract
      * @var array<string, list<string>>
      */
     private const FIELDS = [
-        'course' => ['course_prosanet_id', 'course_name', 'holder_name', 'holder_document', 'issuer', 'issued_at', 'expires_at', 'hours'],
+        'course' => ['course_name', 'course_prosanet_id', 'holder_name', 'holder_document', 'issuer', 'issued_at', 'expires_at', 'hours', 'other_certificates'],
         'policy' => ['insurer', 'policy_number', 'insured_name', 'insured_document', 'insured_amount', 'amount_unit', 'issued_at', 'valid_from', 'valid_until', 'profession'],
     ];
 
@@ -70,7 +71,14 @@ class ClaudeHabilitationDocumentExtractor implements HabilitationDocumentExtract
         // Algunos PDF tienen datos clave como imagen (p. ej. el valor asegurado): si faltan, se reintenta con lectura visual.
         if ($mode === 'text' && $this->missingKeyFields($kind, $data)) {
             $retry = $this->request($this->pdfBlock($contents), $kind, $model);
-            $data = array_merge($data, array_filter($this->normalize($kind->value, $retry['data']), fn ($value) => $value !== null));
+
+            // La lectura visual solo completa lo que faltó: lo leído del texto (incluido el curso elegido) no se reemplaza.
+            foreach ($this->normalize($kind->value, $retry['data']) as $field => $value) {
+                if (($data[$field] ?? null) === null && $value !== null) {
+                    $data[$field] = $value;
+                }
+            }
+
             $mode = 'text+vision';
             $result['input_tokens'] += $retry['input_tokens'];
             $result['output_tokens'] += $retry['output_tokens'];
@@ -103,7 +111,7 @@ class ClaudeHabilitationDocumentExtractor implements HabilitationDocumentExtract
             'max_tokens' => 2048,
             'system' => $this->systemPrompt($kind),
             'output_config' => [
-                'effort' => 'low',
+                'effort' => $kind === HabilitationDocumentKind::Course ? 'medium' : 'low',
                 'format' => ['type' => 'json_schema', 'schema' => $this->schema($kind->value)],
             ],
             'messages' => [[
@@ -161,7 +169,7 @@ class ClaudeHabilitationDocumentExtractor implements HabilitationDocumentExtract
     private function missingKeyFields(HabilitationDocumentKind $kind, array $data): bool
     {
         $keys = $kind === HabilitationDocumentKind::Course
-            ? ['holder_document', 'issued_at']
+            ? ['holder_document', 'issued_at', 'issuer']
             : ['insured_document', 'insured_amount', 'valid_until'];
 
         return collect($keys)->contains(fn (string $key) => blank($data[$key] ?? null));
@@ -205,6 +213,18 @@ class ClaudeHabilitationDocumentExtractor implements HabilitationDocumentExtract
         return [$this->pdfBlock($contents), 'vision', count($pages) ?: null];
     }
 
+    /**
+     * @return Collection<int, HabilitationCourseType>
+     */
+    private function catalogCourses(): Collection
+    {
+        return HabilitationCourseType::query()
+            ->active()
+            ->whereNotNull('prosanet_id')
+            ->orderBy('prosanet_id')
+            ->get(['prosanet_id', 'name', 'aliases']);
+    }
+
     private function systemPrompt(HabilitationDocumentKind $kind): string
     {
         $rules = <<<'RULES'
@@ -215,22 +235,24 @@ class ClaudeHabilitationDocumentExtractor implements HabilitationDocumentExtract
         RULES;
 
         if ($kind === HabilitationDocumentKind::Course) {
-            $catalog = HabilitationCourseType::query()
-                ->active()
-                ->whereNotNull('prosanet_id')
-                ->orderBy('prosanet_id')
-                ->get(['prosanet_id', 'name'])
-                ->map(fn (HabilitationCourseType $course) => "{$course->prosanet_id}: {$course->name}")
+            $catalog = $this->catalogCourses()
+                ->map(function (HabilitationCourseType $course) {
+                    $aliases = collect($course->aliases ?? [])->reject(fn (string $alias) => $alias === $course->name)->implode('; ');
+
+                    return "{$course->prosanet_id}: {$course->name}".($aliases !== '' ? " (también: {$aliases})" : '');
+                })
                 ->implode("\n");
 
             return <<<PROMPT
             Recibes un certificado de un curso requerido para la habilitación de un trabajador de la salud en Colombia.
             {$rules}
-            - course_prosanet_id: el número del curso del catálogo que corresponde al certificado, aunque el nombre esté escrito distinto (por ejemplo "Higiene y lavado de manos" corresponde a HIGIENE DE MANOS). Usa "0" si ninguno corresponde.
-            - course_name: el nombre del curso tal como aparece en el certificado.
+            - course_name: el nombre del curso tal como aparece en el certificado (el título que sigue a frases como "realizó y aprobó el curso" o "asistió a"), sin números de resolución ni de decreto.
+            - course_prosanet_id: el número del curso del catálogo cuyo tema principal es el del título del certificado, aunque esté escrito distinto (por ejemplo "Higiene y lavado de manos" es HIGIENE DE MANOS). Decide por el tema central del título, no por palabras sueltas: "Integridad, transparencia y lucha contra la corrupción" es LUCHA CONTRA LA CORRUPCION y "Acompañamiento en proceso de duelo" es GESTION DEL DUELO. Los cursos del catálogo que terminan con el nombre de un hospital (por ejemplo "- HMFS") son versiones propias de ese hospital: elígelos solo si el certificado menciona ese hospital; si no, usa el curso general. Usa "0" si ningún curso corresponde.
+            - issuer: la institución que certifica el curso (fundación, universidad, IPS, hospital o centro de formación). Suele estar en el encabezado, el logo, el sello o la firma; no uses el ministerio ni la secretaría que solo aparecen como aval.
             - issued_at: fecha de emisión o expedición del certificado (si no aparece, la de finalización del curso).
             - expires_at: la fecha de vencimiento si el certificado la indica. Si indica una vigencia relativa (por ejemplo "vigencia de un año a partir de su expedición"), calcula la fecha a partir de issued_at. Si no indica vencimiento ni vigencia, déjalo vacío.
             - hours: intensidad horaria, solo dígitos.
+            - other_certificates: si el archivo contiene más de un certificado, extrae los datos del primero y escribe aquí los nombres de los demás cursos separados por punto y coma; si solo hay uno, déjalo vacío.
 
             Catálogo de cursos:
             {$catalog}
@@ -262,6 +284,13 @@ class ClaudeHabilitationDocumentExtractor implements HabilitationDocumentExtract
 
         if ($kind === 'policy') {
             $properties['amount_unit'] = ['type' => 'string', 'enum' => ['COP', 'SMMLV', '']];
+        }
+
+        if ($kind === 'course') {
+            $properties['course_prosanet_id'] = [
+                'type' => 'string',
+                'enum' => ['0', ...$this->catalogCourses()->map(fn (HabilitationCourseType $course) => (string) $course->prosanet_id)->all()],
+            ];
         }
 
         return [

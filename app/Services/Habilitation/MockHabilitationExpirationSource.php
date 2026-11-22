@@ -15,6 +15,17 @@ class MockHabilitationExpirationSource implements HabilitationExpirationSource
 {
     public function __construct(private ?string $path = null) {}
 
+    public function fetchAffiliate(string $documentNumber): ?array
+    {
+        foreach ($this->fetch() as $record) {
+            if ($record['affiliate']['document_number'] === $documentNumber) {
+                return $record;
+            }
+        }
+
+        return null;
+    }
+
     public function fetch(): iterable
     {
         $path = $this->path ?? config('habilitation.mock_expirations_path');

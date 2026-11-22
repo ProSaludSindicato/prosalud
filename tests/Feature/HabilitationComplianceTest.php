@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\HabilitationDocumentKind;
+use App\Enums\HabilitationDocumentStatus;
 use App\Mail\HabilitationMissingRequirementsReminder;
 use App\Models\ApiToken;
 use App\Models\HabilitationAffiliateSnapshot;
@@ -74,6 +75,42 @@ class HabilitationComplianceTest extends TestCase
         $this->assertNull($catalog->resolveProfile('HMFS - BELLO', 'GESTOR'));
     }
 
+    public function test_course_suggested_by_ai_is_checked_against_the_certificate_name(): void
+    {
+        $catalog = app(HabilitationCatalogService::class);
+
+        $this->assertSame(24, $catalog->resolveCourse(27, 'Curso de Integridad, Transparencia y Lucha Contra la Corrupción')?->prosanet_id);
+        $this->assertSame(12, $catalog->resolveCourse(31, 'Curso de Acompañamiento en Proceso de Duelo con Énfasis en Terapia Emocional')?->prosanet_id);
+        $this->assertSame(6, $catalog->resolveCourse(6, 'Seguridad del paciente en la administración de medicamentos')?->prosanet_id);
+        $this->assertSame(23, $catalog->resolveCourse(23, 'Curso de bioseguridad')?->prosanet_id);
+        $this->assertSame(27, $catalog->resolveCourse(null, 'Seguridad Clínica del Paciente y Calidad Asistencial')?->prosanet_id);
+        $this->assertNull($catalog->resolveCourse(null, 'Curso de manejo de residuos'));
+        $this->assertSame(48, $catalog->resolveCourse(47, 'Brote de Sarampión en la Era de Poseliminación: Estudio de Caso')?->prosanet_id);
+    }
+
+    public function test_hospital_specific_course_variant_follows_the_affiliate_profile(): void
+    {
+        $catalog = app(HabilitationCatalogService::class);
+        $auxiliary = $catalog->resolveProfile('HMFS - BELLO', 'AUXILIAR DE ENFERMERIA - CIRUGIA');
+        $doctor = $catalog->resolveProfile('HMFS - BELLO', 'MEDICO(A) GENERAL - URGENCIAS');
+
+        $this->assertSame(28, $catalog->resolveCourse(50, 'Curso de Emergencias en Ginecobstetricia - Código Rojo', $auxiliary)?->prosanet_id);
+        $this->assertSame(28, $catalog->resolveCourse(50, 'Curso de Emergencias en Ginecobstetricia - Código Rojo', $doctor)?->prosanet_id);
+        $this->assertSame(50, $catalog->resolveCourse(28, 'Código Rojo - HMFS', $doctor)?->prosanet_id);
+        $this->assertSame(28, $catalog->resolveCourse(50, 'Código Rojo', null)?->prosanet_id);
+    }
+
+    public function test_extracted_course_is_resolved_with_the_affiliate_profile_and_keeps_the_suggestion(): void
+    {
+        $document = HabilitationDocument::factory()->create(['hospital' => 'HMFS - BELLO', 'process' => 'AUXILIAR DE ENFERMERIA - CIRUGIA']);
+
+        $data = app(\App\Services\Habilitation\HabilitationValidationService::class)
+            ->resolveExtractedCourse($document, ['course_prosanet_id' => 50, 'course_name' => 'Código Rojo']);
+
+        $this->assertSame(28, $data['course_prosanet_id']);
+        $this->assertSame(50, $data['course_prosanet_id_suggested']);
+    }
+
     public function test_min_insured_amount_uses_the_most_specific_process(): void
     {
         $catalog = app(HabilitationCatalogService::class);
@@ -108,6 +145,58 @@ class HabilitationComplianceTest extends TestCase
         $this->assertSame('no_expiration_registered', $statuses[14]);
         $this->assertSame('missing', $statuses[46]);
         $this->assertSame($compliance['required'] - $compliance['compliant'], $compliance['pending']);
+    }
+
+    public function test_affiliate_checklist_links_uploaded_documents_to_each_requirement(): void
+    {
+        $affiliate = ['document_number' => '7654321', 'hospital' => 'HLM - GRUPO 1', 'process' => 'APH'];
+        $inReview = HabilitationDocument::factory()->preValidated(['course_prosanet_id' => 4, 'expires_at' => '2027-11-01'])->create($affiliate);
+        $approved = HabilitationDocument::factory()->approved()->create([
+            ...$affiliate,
+            'extracted_data' => ['course_prosanet_id' => 12, 'issued_at' => '2026-11-01', 'expires_at' => '2028-11-01'],
+        ]);
+        $rejected = HabilitationDocument::factory()->preValidated(['course_prosanet_id' => 1])->create([...$affiliate, 'status' => HabilitationDocumentStatus::Rejected]);
+        $notRequired = HabilitationDocument::factory()->preValidated(['course_prosanet_id' => 999])->create($affiliate);
+
+        $documents = HabilitationDocument::query()->where('document_number', '7654321')->get();
+        $checklist = app(HabilitationComplianceService::class)->checklistFor('7654321', $documents);
+        $items = collect($checklist['items'])->keyBy('course_prosanet_id');
+
+        $this->assertSame('APH', $checklist['profile']['name']);
+        $this->assertSame('missing', $items[4]['status']);
+        $this->assertSame($inReview->id, $items[4]['document_id']);
+        $this->assertSame('pre_validated', $items[4]['document_status']);
+        $this->assertSame('valid', $items[12]['status']);
+        $this->assertSame($approved->id, $items[12]['document_id']);
+        $this->assertNull($items[1]['document_id']);
+        $this->assertNull($items[46]['document_id']);
+        $this->assertSame(1, $checklist['in_review']);
+        $this->assertSame($checklist['pending'] - 1, $checklist['missing']);
+        $this->assertEqualsCanonicalizing([$rejected->id, $notRequired->id], $checklist['extra_document_ids']);
+    }
+
+    public function test_admin_sees_the_affiliate_file_with_checklist(): void
+    {
+        $user = User::factory()->create();
+        $user->givePermissionTo('habilitation.view');
+        $plainToken = 'test-plain-'.Str::random(48);
+        ApiToken::query()->create(['user_id' => $user->id, 'name' => 'phpunit', 'token' => hash('sha256', $plainToken), 'expires_at' => now()->addDay()]);
+        $this->withCredentials()->withUnencryptedCookie('prosalud_auth_token', $plainToken);
+
+        HabilitationDocument::factory()->preValidated()->count(2)->create(['document_number' => '7654321', 'hospital' => 'HLM - GRUPO 1', 'process' => 'APH']);
+
+        $this->getJson('/api/admin/habilitation/affiliates/7654321')
+            ->assertOk()
+            ->assertJsonPath('data.checklist.profile.name', 'APH')
+            ->assertJsonCount(2, 'data.documents')
+            ->assertJsonPath('data.checklist.in_review', 1);
+
+        $this->getJson('/api/admin/habilitation/document-groups')
+            ->assertOk()
+            ->assertJsonPath('data.0.checklist.profile.name', 'APH')
+            ->assertJsonPath('data.0.checklist.in_review', 1);
+
+        $this->getJson('/api/admin/habilitation/affiliates/0000')->assertNotFound();
     }
 
     public function test_affiliate_without_matching_profile_is_unmapped(): void

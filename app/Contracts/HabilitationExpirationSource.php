@@ -15,4 +15,13 @@ interface HabilitationExpirationSource
      * }>
      */
     public function fetch(): iterable;
+
+    /**
+     * Un afiliado por número de documento, con la misma forma que cada elemento de fetch(); null si no existe en la fuente.
+     *
+     * @return array{affiliate: array<string, mixed>, items: list<array<string, mixed>>}|null
+     *
+     * @throws \Throwable si la fuente no está disponible
+     */
+    public function fetchAffiliate(string $documentNumber): ?array;
 }

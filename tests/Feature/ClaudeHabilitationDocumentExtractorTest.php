@@ -157,7 +157,7 @@ class ClaudeHabilitationDocumentExtractorTest extends TestCase
             'usage' => ['input_tokens' => 1500, 'output_tokens' => 90],
             'content' => [['type' => 'text', 'text' => json_encode([
                 'course_prosanet_id' => '23', 'course_name' => 'Higiene y Lavado de Manos', 'holder_name' => 'Maria Soledad Lopez Canas',
-                'holder_document' => '43657157', 'issuer' => '', 'issued_at' => '2026-08-21', 'expires_at' => '2028-08-21', 'hours' => '48',
+                'holder_document' => '43657157', 'issuer' => 'Fundacion Educativa', 'issued_at' => '2026-08-21', 'expires_at' => '2028-08-21', 'hours' => '48',
             ])]],
         ])]);
 
@@ -196,6 +196,64 @@ class ClaudeHabilitationDocumentExtractorTest extends TestCase
         $this->assertSame('text+vision', $data['_meta']['mode']);
         $this->assertSame(11000, $data['_meta']['input_tokens']);
         Http::assertSentCount(2);
+    }
+
+    public function test_course_without_issuer_in_text_is_retried_with_vision(): void
+    {
+        config(['services.anthropic.model' => 'claude-haiku-5-5']);
+        $course = [
+            'course_prosanet_id' => '6', 'course_name' => 'Administracion de Medicamentos', 'holder_name' => 'Edwin Betancur',
+            'holder_document' => '1035418753', 'issuer' => '', 'issued_at' => '2026-08-01', 'expires_at' => '2028-08-01', 'hours' => '48',
+        ];
+        Http::fakeSequence('api.anthropic.com/*')
+            ->push(['stop_reason' => 'end_turn', 'usage' => ['input_tokens' => 2000, 'output_tokens' => 100], 'content' => [['type' => 'text', 'text' => json_encode($course)]]])
+            ->push(['stop_reason' => 'end_turn', 'usage' => ['input_tokens' => 6000, 'output_tokens' => 110], 'content' => [['type' => 'text', 'text' => json_encode(['issuer' => 'Fundacion Nuestra Senora de la Esperanza'] + $course)]]]);
+
+        $data = app(ClaudeHabilitationDocumentExtractor::class)->extractContents($this->textPdf($this->certificateText()), 'application/pdf', \App\Enums\HabilitationDocumentKind::Course);
+
+        $this->assertSame('Fundacion Nuestra Senora de la Esperanza', $data['issuer']);
+        $this->assertSame('2026-08-01', $data['issued_at']);
+        $this->assertSame('text+vision', $data['_meta']['mode']);
+        Http::assertSentCount(2);
+        Http::assertSent(fn (Request $request) => $request['messages'][0]['content'][0]['type'] === 'document');
+    }
+
+    public function test_vision_retry_only_fills_missing_fields_and_keeps_the_course_read_from_text(): void
+    {
+        config(['services.anthropic.model' => 'claude-haiku-5-5']);
+        $fromText = [
+            'course_name' => 'Curso de Integridad, Transparencia y Lucha Contra la Corrupcion', 'course_prosanet_id' => '24', 'holder_name' => 'Edwin Betancur',
+            'holder_document' => '1035418753', 'issuer' => '', 'issued_at' => '2026-08-01', 'expires_at' => '2028-08-01', 'hours' => '48',
+        ];
+        Http::fakeSequence('api.anthropic.com/*')
+            ->push(['stop_reason' => 'end_turn', 'content' => [['type' => 'text', 'text' => json_encode($fromText)]]])
+            ->push(['stop_reason' => 'end_turn', 'content' => [['type' => 'text', 'text' => json_encode(['course_prosanet_id' => '27', 'issuer' => 'Fundacion Educativa', 'issued_at' => '2026-01-01'] + $fromText)]]]);
+
+        $data = app(ClaudeHabilitationDocumentExtractor::class)->extractContents($this->textPdf($this->certificateText()), 'application/pdf', \App\Enums\HabilitationDocumentKind::Course);
+
+        $this->assertSame(24, $data['course_prosanet_id']);
+        $this->assertSame('2026-08-01', $data['issued_at']);
+        $this->assertSame('Fundacion Educativa', $data['issuer']);
+    }
+
+    public function test_course_schema_asks_for_the_name_first_and_restricts_the_catalog_id(): void
+    {
+        $this->seed(\Database\Seeders\HabilitationCatalogSeeder::class);
+        $this->fakeResponse(['course_name' => 'Higiene y Lavado de Manos', 'course_prosanet_id' => '23', 'holder_document' => '1', 'issuer' => 'X', 'issued_at' => '2026-08-21']);
+
+        app(ClaudeHabilitationDocumentExtractor::class)->extractContents($this->textPdf($this->certificateText()), 'application/pdf', \App\Enums\HabilitationDocumentKind::Course);
+
+        Http::assertSent(function (Request $request) {
+            $properties = $request['output_config']['format']['schema']['properties'];
+            $keys = array_keys($properties);
+
+            return array_search('course_name', $keys, true) < array_search('course_prosanet_id', $keys, true)
+                && in_array('0', $properties['course_prosanet_id']['enum'], true)
+                && in_array('23', $properties['course_prosanet_id']['enum'], true)
+                && ! in_array('999', $properties['course_prosanet_id']['enum'], true)
+                && $request['output_config']['effort'] === 'medium'
+                && str_contains($request['system'], '23: HIGIENE DE MANOS (también: LAVADO DE MANOS)');
+        });
     }
 
     public function test_amount_in_minimum_wages_is_converted_to_pesos(): void

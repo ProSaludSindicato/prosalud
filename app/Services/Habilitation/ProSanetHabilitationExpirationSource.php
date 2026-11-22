@@ -40,6 +40,21 @@ class ProSanetHabilitationExpirationSource implements HabilitationExpirationSour
         } while ($page <= $pageCount);
     }
 
+    public function fetchAffiliate(string $documentNumber): ?array
+    {
+        $response = $this->proSanetApiService->getDetail(['document_number' => $documentNumber, 'page' => 1, 'per-page' => 20]);
+
+        foreach ($response['items'] ?? [] as $item) {
+            $record = is_array($item) ? $this->mapItem($item) : null;
+
+            if ($record !== null && $record['affiliate']['document_number'] === $documentNumber) {
+                return $record;
+            }
+        }
+
+        return null;
+    }
+
     /**
      * @param  array<string, mixed>  $item
      * @return array<string, mixed>|null

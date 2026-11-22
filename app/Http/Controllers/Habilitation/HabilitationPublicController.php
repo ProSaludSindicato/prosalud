@@ -11,8 +11,10 @@ use App\Models\HabilitationCourseType;
 use App\Models\HabilitationDocument;
 use App\Models\HabilitationInsurer;
 use App\Services\Habilitation\HabilitationAffiliateProfileService;
+use App\Services\Habilitation\HabilitationAffiliateSyncService;
 use App\Services\Habilitation\HabilitationComplianceService;
 use App\Services\Habilitation\HabilitationDocumentService;
+use App\Services\ObfuscationService;
 use App\Services\VoterSessionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -29,6 +31,8 @@ class HabilitationPublicController extends Controller
         private HabilitationDocumentService $documentService,
         private HabilitationAffiliateProfileService $profileService,
         private HabilitationComplianceService $complianceService,
+        private ObfuscationService $obfuscationService,
+        private HabilitationAffiliateSyncService $affiliateSync,
     ) {}
 
     public function catalog(): JsonResponse
@@ -40,6 +44,30 @@ class HabilitationPublicController extends Controller
                 'insurers' => HabilitationInsurer::query()->active()->orderBy('name')->get(['id', 'name']),
                 'max_file_size_kb' => config('habilitation.max_file_size_kb'),
                 'max_files_per_upload' => config('habilitation.max_files_per_upload'),
+                'max_files_per_submission' => config('habilitation.max_files_per_submission'),
+            ],
+        ]);
+    }
+
+    /**
+     * Datos de contacto registrados en ProSanet que se usarán para notificar al afiliado (correo enmascarado).
+     */
+    public function me(Request $request): JsonResponse
+    {
+        $session = $this->affiliateSession($request);
+
+        if ($session === null) {
+            return $this->sessionExpired();
+        }
+
+        $profile = $this->profileService->resolve($session['document_type'], $session['document_number']);
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'full_name' => $profile['full_name'] ?? $session['name'],
+                'email_masked' => $this->obfuscationService->obfuscateEmail($profile['email']),
+                'has_email' => filled($profile['email']),
             ],
         ]);
     }
@@ -76,8 +104,8 @@ class HabilitationPublicController extends Controller
         $affiliate = [
             'document_type' => $session['document_type'],
             'document_number' => $session['document_number'],
-            'full_name' => $request->validated('full_name'),
-            'email' => $request->validated('email'),
+            'full_name' => $profile['full_name'] ?? $session['name'],
+            'email' => $profile['email'],
             'process' => $profile['process'],
             'hospital' => $profile['hospital'],
         ];
@@ -87,11 +115,13 @@ class HabilitationPublicController extends Controller
         $documents = collect($request->file('files'))
             ->map(fn ($file) => $this->documentService->store($affiliate, $kind, $file));
 
+        $received = $documents->count() === 1 ? 'Recibimos tu documento.' : "Recibimos tus {$documents->count()} documentos.";
+
         return response()->json([
             'success' => true,
-            'message' => $documents->count() === 1
-                ? 'Recibimos tu documento. Te informaremos por correo el resultado de la revisión.'
-                : "Recibimos tus {$documents->count()} documentos. Te informaremos por correo el resultado de la revisión.",
+            'message' => filled($affiliate['email'])
+                ? "{$received} Te informaremos por correo el resultado de la revisión."
+                : "{$received} Puedes consultar el resultado de la revisión en esta página.",
             'data' => HabilitationPublicDocumentResource::collection($documents),
         ], 201);
     }
@@ -107,6 +137,7 @@ class HabilitationPublicController extends Controller
             return $this->sessionExpired();
         }
 
+        $this->affiliateSync->ensureFresh($session['document_number']);
         $snapshot = HabilitationAffiliateSnapshot::query()->where('document_number', $session['document_number'])->first();
 
         if (! $snapshot) {

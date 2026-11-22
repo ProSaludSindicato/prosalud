@@ -42,4 +42,30 @@ class EvaluateHabilitationExtractionCommandTest extends TestCase
 
         File::deleteDirectory($directory);
     }
+
+    public function test_reports_course_accuracy_against_the_course_in_the_file_name(): void
+    {
+        config(['services.anthropic.api_key' => 'test-key']);
+        $this->seed(\Database\Seeders\HabilitationCatalogSeeder::class);
+        $directory = storage_path('framework/testing/habilitation-eval-accuracy');
+        File::deleteDirectory($directory);
+        File::ensureDirectoryExists("{$directory}/CURSOS");
+        File::put("{$directory}/CURSOS/PEREZ MARIA - 123 - LUCHA CONTRA LA CORRUPCION.png", 'png');
+        File::put("{$directory}/CURSOS/PEREZ MARIA - 123 - GESTION DEL DUELO.png", 'png');
+        $output = "{$directory}/resultados.jsonl";
+
+        Http::fakeSequence('api.anthropic.com/*')
+            ->push(['stop_reason' => 'end_turn', 'content' => [['type' => 'text', 'text' => json_encode(['course_name' => 'Acompañamiento en proceso de duelo', 'course_prosanet_id' => '31'])]]])
+            ->push(['stop_reason' => 'end_turn', 'content' => [['type' => 'text', 'text' => json_encode(['course_name' => 'Integridad y lucha contra la corrupción', 'course_prosanet_id' => '24'])]]]);
+
+        $this->artisan('habilitation:evaluate-extraction', ['path' => $directory, '--models' => 'claude-haiku-5-5', '--output' => $output])
+            ->expectsOutputToContain('100.0% (2/2)')
+            ->assertSuccessful();
+
+        $rows = collect(File::lines($output))->filter()->map(fn (string $line) => json_decode($line, true))->keyBy('expected_prosanet_id');
+        $this->assertSame(12, $rows[12]['resolved_prosanet_id']);
+        $this->assertSame(24, $rows[24]['resolved_prosanet_id']);
+
+        File::deleteDirectory($directory);
+    }
 }

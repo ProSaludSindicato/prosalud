@@ -1307,6 +1307,7 @@ class AfiliadoService
                 'documento' => $afiliadoFull['documento'] ?? null,
                 'nombres' => $afiliadoFull['nombres'] ?? '',
                 'apellidos' => $afiliadoFull['apellidos'] ?? '',
+                'correo_personal' => $afiliadoFull['correo_personal'] ?? null,
                 'estado' => $afiliadoFull['estado'] ?? null,
                 'convenios' => $convenios,
             ];

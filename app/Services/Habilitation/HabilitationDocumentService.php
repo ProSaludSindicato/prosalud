@@ -24,6 +24,7 @@ class HabilitationDocumentService
     public function __construct(
         private HabilitationDocumentExtractor $extractor,
         private HabilitationValidationService $validationService,
+        private HabilitationAffiliateSyncService $affiliateSync,
     ) {}
 
     /**
@@ -75,8 +76,11 @@ class HabilitationDocumentService
 
         $this->transition($document, HabilitationDocumentStatus::Processing, 'processing_started');
 
+        // Trae de ProSanet los cursos vigentes del afiliado para que el checklist no los dé por faltantes.
+        $this->affiliateSync->ensureFresh($document->document_number);
+
         try {
-            $data = $this->validationService->enrich($document, $this->extractor->extract($document));
+            $data = $this->validationService->enrich($document, $this->validationService->resolveExtractedCourse($document, $this->extractor->extract($document)));
         } catch (HabilitationExtractionException $exception) {
             Log::warning('Falló la extracción del documento de habilitación', [
                 'document_id' => $document->id,
