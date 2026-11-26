@@ -22,6 +22,12 @@ class SendHabilitationRemindersCommand extends Command
 
     public function handle(HabilitationReminderService $service): int
     {
+        if (config('habilitation.test_mode')) {
+            $this->warn('Modo de prueba activo (HABILITATION_TEST_MODE=true): no se envían recordatorios a los afiliados.');
+
+            return self::SUCCESS;
+        }
+
         $today = $this->option('date') ? Carbon::createFromFormat('Y-m-d', $this->option('date'))->startOfDay() : today();
         $result = $service->sendDueReminders($today, (bool) $this->option('dry-run'));
 

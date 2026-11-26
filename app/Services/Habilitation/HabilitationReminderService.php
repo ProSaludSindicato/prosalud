@@ -60,6 +60,10 @@ class HabilitationReminderService
      */
     public function sendDueReminders(CarbonInterface $today, bool $dryRun = false): array
     {
+        if (config('habilitation.test_mode')) {
+            return ['sent' => 0, 'failed' => 0, 'skipped' => 0];
+        }
+
         $stages = config('habilitation.reminder_stages');
         $result = ['sent' => 0, 'failed' => 0, 'skipped' => 0];
 
@@ -160,6 +164,10 @@ class HabilitationReminderService
      */
     public function sendMissingRequirementReminders(CarbonInterface $today, bool $dryRun = false): array
     {
+        if (config('habilitation.test_mode')) {
+            return ['sent' => 0, 'failed' => 0, 'skipped' => 0];
+        }
+
         $result = ['sent' => 0, 'failed' => 0, 'skipped' => 0];
         $period = $today->copy()->startOfMonth()->toDateString();
 

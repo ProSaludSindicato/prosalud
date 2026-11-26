@@ -17,6 +17,20 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Modo de prueba (temporal)
+    |--------------------------------------------------------------------------
+    |
+    | Para validar la funcionalidad en producción antes de abrirla al público:
+    | solo la usan usuarios internos con sesión en el panel, los correos de
+    | carga y revisión llegan a ese usuario interno y no se envían
+    | recordatorios a los afiliados.
+    |
+    */
+
+    'test_mode' => filter_var(env('HABILITATION_TEST_MODE', false), FILTER_VALIDATE_BOOLEAN),
+
+    /*
+    |--------------------------------------------------------------------------
     | Fuente de vencimientos
     |--------------------------------------------------------------------------
     |

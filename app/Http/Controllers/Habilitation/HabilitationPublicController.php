@@ -35,6 +35,22 @@ class HabilitationPublicController extends Controller
         private HabilitationAffiliateSyncService $affiliateSync,
     ) {}
 
+    /**
+     * Indica si la funcionalidad está en modo de prueba y si quien consulta puede usarla.
+     */
+    public function availability(Request $request): JsonResponse
+    {
+        $testMode = (bool) config('habilitation.test_mode');
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'test_mode' => $testMode,
+                'available' => ! $testMode || $request->user() !== null,
+            ],
+        ]);
+    }
+
     public function catalog(): JsonResponse
     {
         return response()->json([
@@ -54,6 +70,10 @@ class HabilitationPublicController extends Controller
      */
     public function me(Request $request): JsonResponse
     {
+        if ($blocked = $this->testModeRestriction($request)) {
+            return $blocked;
+        }
+
         $session = $this->affiliateSession($request);
 
         if ($session === null) {
@@ -61,19 +81,25 @@ class HabilitationPublicController extends Controller
         }
 
         $profile = $this->profileService->resolve($session['document_type'], $session['document_number']);
+        $testRecipient = $this->testRecipient($request);
 
         return response()->json([
             'success' => true,
             'data' => [
                 'full_name' => $profile['full_name'] ?? $session['name'],
-                'email_masked' => $this->obfuscationService->obfuscateEmail($profile['email']),
-                'has_email' => filled($profile['email']),
+                'email_masked' => $testRecipient ?? $this->obfuscationService->obfuscateEmail($profile['email']),
+                'has_email' => filled($testRecipient ?? $profile['email']),
+                'test_mode' => (bool) config('habilitation.test_mode'),
             ],
         ]);
     }
 
     public function myDocuments(Request $request): JsonResponse
     {
+        if ($blocked = $this->testModeRestriction($request)) {
+            return $blocked;
+        }
+
         $session = $this->affiliateSession($request);
 
         if ($session === null) {
@@ -94,6 +120,10 @@ class HabilitationPublicController extends Controller
 
     public function store(StoreHabilitationDocumentRequest $request): JsonResponse
     {
+        if ($blocked = $this->testModeRestriction($request)) {
+            return $blocked;
+        }
+
         $session = $this->affiliateSession($request);
 
         if ($session === null) {
@@ -105,7 +135,7 @@ class HabilitationPublicController extends Controller
             'document_type' => $session['document_type'],
             'document_number' => $session['document_number'],
             'full_name' => $profile['full_name'] ?? $session['name'],
-            'email' => $profile['email'],
+            'email' => $this->testRecipient($request) ?? $profile['email'],
             'process' => $profile['process'],
             'hospital' => $profile['hospital'],
         ];
@@ -131,6 +161,10 @@ class HabilitationPublicController extends Controller
      */
     public function myRequirements(Request $request): JsonResponse
     {
+        if ($blocked = $this->testModeRestriction($request)) {
+            return $blocked;
+        }
+
         $session = $this->affiliateSession($request);
 
         if ($session === null) {
@@ -167,6 +201,30 @@ class HabilitationPublicController extends Controller
             $request->header(VoterSessionService::HEADER),
             $this->voterSessionService->affiliateDataUpdateScope(),
         );
+    }
+
+    /**
+     * En modo de prueba solo pueden usar la funcionalidad los usuarios internos con sesión en el panel.
+     */
+    private function testModeRestriction(Request $request): ?JsonResponse
+    {
+        if (! config('habilitation.test_mode') || $request->user() !== null) {
+            return null;
+        }
+
+        return response()->json([
+            'success' => false,
+            'message' => 'Este servicio aún no está disponible.',
+            'error_code' => 'HABILITATION_NOT_AVAILABLE',
+        ], 403);
+    }
+
+    /**
+     * En modo de prueba los correos al afiliado se envían al usuario interno que hace la prueba.
+     */
+    private function testRecipient(Request $request): ?string
+    {
+        return config('habilitation.test_mode') ? $request->user()?->email : null;
     }
 
     private function sessionExpired(): JsonResponse

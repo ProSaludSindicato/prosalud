@@ -161,7 +161,8 @@ Route::middleware(['auth.token', 'ensure.api.user'])->prefix('wellness-delivery-
 });
 
 // Documentos de habilitación (cursos y pólizas) - carga pública del afiliado con token de sesión
-Route::middleware(['throttle:public-endpoints', 'throttle:identity'])->prefix('habilitation')->group(function () {
+Route::middleware(['throttle:public-endpoints', 'throttle:identity', 'auth.token.optional'])->prefix('habilitation')->group(function () {
+    Route::get('/availability', [HabilitationPublicController::class, 'availability']);
     Route::get('/catalog', [HabilitationPublicController::class, 'catalog']);
     Route::get('/me', [HabilitationPublicController::class, 'me']);
     Route::get('/my-documents', [HabilitationPublicController::class, 'myDocuments']);

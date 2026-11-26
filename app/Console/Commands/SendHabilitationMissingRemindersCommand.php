@@ -22,6 +22,12 @@ class SendHabilitationMissingRemindersCommand extends Command
 
     public function handle(HabilitationReminderService $service): int
     {
+        if (config('habilitation.test_mode')) {
+            $this->warn('Modo de prueba activo (HABILITATION_TEST_MODE=true): no se envían recordatorios a los afiliados.');
+
+            return self::SUCCESS;
+        }
+
         if (! config('habilitation.missing_reminders_enabled') && ! $this->option('dry-run')) {
             $this->warn('El recordatorio de faltantes está deshabilitado (HABILITATION_MISSING_REMINDERS_ENABLED=false). Usa --dry-run para simularlo.');
 
