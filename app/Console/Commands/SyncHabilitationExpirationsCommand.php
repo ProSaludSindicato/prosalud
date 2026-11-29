@@ -2,7 +2,7 @@
 
 namespace App\Console\Commands;
 
-use App\Services\Habilitation\HabilitationReminderService;
+use App\Services\Habilitation\HabilitationFullSyncService;
 use Illuminate\Console\Command;
 
 class SyncHabilitationExpirationsCommand extends Command
@@ -17,9 +17,15 @@ class SyncHabilitationExpirationsCommand extends Command
      */
     protected $description = 'Sincroniza afiliados (hospital y cargo) y vencimientos de cursos y pólizas desde la fuente configurada';
 
-    public function handle(HabilitationReminderService $service): int
+    public function handle(HabilitationFullSyncService $fullSync): int
     {
-        $result = $service->syncExpirations();
+        if ($fullSync->isInProgress()) {
+            $this->warn('Ya hay una sincronización en curso.');
+
+            return self::SUCCESS;
+        }
+
+        $result = $fullSync->run(HabilitationFullSyncService::TRIGGER_SCHEDULED);
 
         $this->info("Afiliados sincronizados: {$result['affiliates']}. Vencimientos: {$result['synced']}. Eliminados: {$result['removed']}.");
 

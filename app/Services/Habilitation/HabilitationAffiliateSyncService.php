@@ -45,6 +45,28 @@ class HabilitationAffiliateSyncService
     }
 
     /**
+     * Al buscar por número de documento en el panel, trae de ProSanet al afiliado si aún no está en la copia local.
+     *
+     * Devuelve null cuando la búsqueda no es un documento o el afiliado ya estaba sincronizado.
+     *
+     * @return array{status: string, synced_at: ?string}|null
+     */
+    public function lookupMissing(?string $search): ?array
+    {
+        $documentNumber = trim((string) $search);
+
+        if (! preg_match('/^\d{5,15}$/', $documentNumber)) {
+            return null;
+        }
+
+        if (HabilitationAffiliateSnapshot::query()->where('document_number', $documentNumber)->exists()) {
+            return null;
+        }
+
+        return $this->syncAffiliate($documentNumber);
+    }
+
+    /**
      * @return array{status: string, synced_at: ?string}
      */
     public function syncAffiliate(string $documentNumber): array

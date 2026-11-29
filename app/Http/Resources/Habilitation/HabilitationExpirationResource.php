@@ -27,6 +27,7 @@ class HabilitationExpirationResource extends JsonResource
             'item_name' => $this->item_name,
             'expires_at' => $this->expires_at->toDateString(),
             'days_left' => (int) today()->diffInDays($this->expires_at, false),
+            'has_registered_expiration' => (bool) $this->has_registered_expiration,
             'reminders_sent' => $this->whenCounted('reminderLogs'),
             'synced_at' => $this->synced_at?->toISOString(),
         ];

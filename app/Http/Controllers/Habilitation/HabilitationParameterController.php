@@ -8,12 +8,16 @@ use App\Http\Requests\Habilitation\HabilitationHospitalRequest;
 use App\Http\Requests\Habilitation\HabilitationInsurerRequest;
 use App\Http\Requests\Habilitation\HabilitationMinInsuredAmountRequest;
 use App\Http\Requests\Habilitation\HabilitationRequirementProfileRequest;
+use App\Http\Requests\Habilitation\ImportHabilitationParametersRequest;
 use App\Models\HabilitationCourseType;
 use App\Models\HabilitationHospital;
 use App\Models\HabilitationInsurer;
 use App\Models\HabilitationMinInsuredAmount;
 use App\Models\HabilitationRequirementProfile;
+use App\Services\Habilitation\HabilitationParameterSpreadsheetService;
 use Illuminate\Http\JsonResponse;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /**
  * Parámetros de validación: catálogo de cursos, aseguradoras aceptadas y montos mínimos por proceso.
@@ -127,6 +131,37 @@ class HabilitationParameterController extends Controller
         $profile->delete();
 
         return $this->deleted();
+    }
+
+    /**
+     * Excel con todos los parámetros actuales, para editarlos y volver a importarlos.
+     */
+    public function exportSpreadsheet(HabilitationParameterSpreadsheetService $spreadsheets): BinaryFileResponse
+    {
+        $path = tempnam(sys_get_temp_dir(), 'habilitation_parameters_');
+        (new Xlsx($spreadsheets->export()))->save($path);
+
+        return response()->download($path, 'Parametros_Habilitacion_'.now()->format('Ymd').'.xlsx', [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ])->deleteFileAfterSend();
+    }
+
+    /**
+     * Revisa el Excel y devuelve el resumen de cambios; con apply=true los guarda si no hay errores.
+     */
+    public function importSpreadsheet(ImportHabilitationParametersRequest $request, HabilitationParameterSpreadsheetService $spreadsheets): JsonResponse
+    {
+        $result = $spreadsheets->import($request->file('file')->getRealPath(), $request->boolean('apply'));
+
+        return response()->json([
+            'success' => $result['errors'] === [],
+            'message' => match (true) {
+                $result['errors'] !== [] => 'El archivo tiene errores; corrígelos y vuelve a cargarlo. No se guardó ningún cambio.',
+                $result['applied'] => 'Parámetros actualizados.',
+                default => 'Archivo revisado. Confirma para guardar los cambios.',
+            },
+            'data' => $result,
+        ], $result['errors'] === [] ? 200 : 422);
     }
 
     private function savedProfile(HabilitationRequirementProfile $profile, HabilitationRequirementProfileRequest $request, int $status = 200): JsonResponse

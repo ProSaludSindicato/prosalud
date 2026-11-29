@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Contracts\HabilitationExpirationSource;
+use App\Jobs\SyncHabilitationExpirationsJob;
 use App\Models\ApiToken;
 use App\Models\HabilitationAffiliateSnapshot;
 use App\Models\HabilitationDocument;
@@ -10,8 +11,11 @@ use App\Models\HabilitationExpiration;
 use App\Models\User;
 use App\Services\Habilitation\HabilitationAffiliateSyncService;
 use App\Services\Habilitation\HabilitationComplianceService;
+use App\Services\Habilitation\HabilitationFullSyncService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Tests\TestCase;
@@ -26,6 +30,8 @@ class HabilitationAffiliateSyncTest extends TestCase
     private array $records = [];
 
     private bool $sourceDown = false;
+
+    public bool $failFetch = false;
 
     private int $calls = 0;
 
@@ -66,6 +72,10 @@ class HabilitationAffiliateSyncTest extends TestCase
      */
     public function sourceRecords(): array
     {
+        if ($this->failFetch) {
+            throw new RuntimeException('ProSanet no responde');
+        }
+
         return $this->records;
     }
 
@@ -186,13 +196,20 @@ class HabilitationAffiliateSyncTest extends TestCase
         $this->assertSame($approved->id, $items[48]['document_id']);
     }
 
-    public function test_admin_affiliate_file_fetches_prosanet_and_reports_the_status(): void
+    private function signIn(string $permission = 'habilitation.view'): User
     {
-        $user = User::factory()->create();
-        $user->givePermissionTo('habilitation.view');
+        $user = User::factory()->create(['name' => 'Talento Humano']);
+        $user->givePermissionTo($permission);
         $plainToken = 'test-plain-'.Str::random(48);
         ApiToken::query()->create(['user_id' => $user->id, 'name' => 'phpunit', 'token' => hash('sha256', $plainToken), 'expires_at' => now()->addDay()]);
         $this->withCredentials()->withUnencryptedCookie('prosalud_auth_token', $plainToken);
+
+        return $user;
+    }
+
+    public function test_admin_affiliate_file_fetches_prosanet_and_reports_the_status(): void
+    {
+        $this->signIn();
 
         $this->prosanetAffiliate('555', [['HIGIENE DE MANOS', '2027-06-01']]);
         HabilitationDocument::factory()->preValidated()->create(['document_number' => '555', 'hospital' => 'HMFS - BELLO', 'process' => 'AUXILIAR DE ENFERMERIA - CIRUGIA']);
@@ -201,5 +218,116 @@ class HabilitationAffiliateSyncTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.prosanet.status', 'synced')
             ->assertJsonPath('data.checklist.compliant', 1);
+    }
+
+    public function test_searching_a_document_not_synced_yet_fetches_it_from_prosanet(): void
+    {
+        $this->signIn();
+        $this->prosanetAffiliate('5550001', [['HIGIENE DE MANOS', '2027-06-01']]);
+
+        $this->getJson('/api/admin/habilitation/expirations?window=all&search=5550001')
+            ->assertOk()
+            ->assertJsonPath('prosanet_lookup.status', 'synced')
+            ->assertJsonCount(1, 'data');
+
+        $this->getJson('/api/admin/habilitation/expirations?window=all&search=5550001')->assertJsonPath('prosanet_lookup', null);
+        $this->getJson('/api/admin/habilitation/expirations?window=all&search=ANA')->assertJsonPath('prosanet_lookup', null);
+        $this->assertSame(1, $this->calls);
+    }
+
+    public function test_compliance_search_reports_affiliates_unknown_to_prosanet(): void
+    {
+        $this->signIn();
+
+        $this->getJson('/api/admin/habilitation/compliance?search=99999')
+            ->assertOk()
+            ->assertJsonPath('prosanet_lookup.status', 'not_found')
+            ->assertJsonCount(0, 'data');
+    }
+
+    public function test_manager_can_start_a_manual_full_sync(): void
+    {
+        Cache::flush();
+        Queue::fake();
+        $this->signIn('habilitation.manage');
+
+        $this->postJson('/api/admin/habilitation/sync')
+            ->assertStatus(202)
+            ->assertJsonPath('data.status', 'queued')
+            ->assertJsonPath('data.requested_by', 'Talento Humano');
+        Queue::assertPushed(SyncHabilitationExpirationsJob::class);
+
+        $this->postJson('/api/admin/habilitation/sync')->assertStatus(409);
+    }
+
+    public function test_viewer_cannot_start_a_manual_sync(): void
+    {
+        $this->signIn();
+
+        $this->postJson('/api/admin/habilitation/sync')->assertForbidden();
+        $this->getJson('/api/admin/habilitation/sync')->assertOk()->assertJsonPath('data.status', 'never');
+    }
+
+    public function test_full_sync_records_the_last_run(): void
+    {
+        Cache::flush();
+        $this->prosanetAffiliate('555', [['HIGIENE DE MANOS', '2027-06-01'], ['HUMANIZACION', '2027-01-01']]);
+
+        (new SyncHabilitationExpirationsJob('Talento Humano'))->handle(app(HabilitationFullSyncService::class));
+
+        $status = app(HabilitationFullSyncService::class)->status();
+        $this->assertSame('completed', $status['status']);
+        $this->assertSame('manual', $status['trigger']);
+        $this->assertSame(1, $status['affiliates']);
+        $this->assertSame(2, $status['expirations']);
+        $this->assertFalse(app(HabilitationFullSyncService::class)->isInProgress());
+    }
+
+    public function test_failed_full_sync_is_recorded(): void
+    {
+        Cache::flush();
+        $this->failFetch = true;
+
+        try {
+            app(HabilitationFullSyncService::class)->run(HabilitationFullSyncService::TRIGGER_SCHEDULED);
+        } catch (RuntimeException) {
+        }
+
+        $status = app(HabilitationFullSyncService::class)->status();
+        $this->assertSame('failed', $status['status']);
+        $this->assertSame('ProSanet no responde', $status['error']);
+    }
+
+    public function test_expirations_are_grouped_by_affiliate_with_the_most_urgent_first(): void
+    {
+        $this->signIn();
+        HabilitationExpiration::factory()->create(['document_number' => '111', 'full_name' => 'ANA', 'item_name' => 'HUMANIZACION', 'expires_at' => today()->addDays(20)]);
+        HabilitationExpiration::factory()->create(['document_number' => '111', 'full_name' => 'ANA', 'item_name' => 'UCI', 'expires_at' => today()->addDays(10)]);
+        HabilitationExpiration::factory()->create(['document_number' => '222', 'full_name' => 'LUIS', 'item_name' => 'HUMANIZACION', 'expires_at' => today()->subDays(5)]);
+        HabilitationExpiration::factory()->create([
+            'document_number' => '222', 'full_name' => 'LUIS', 'item_name' => 'CODIGO FUCSIA',
+            'expires_at' => today()->subDays(200), 'has_registered_expiration' => false,
+        ]);
+
+        $this->getJson('/api/admin/habilitation/expiration-groups?window=30')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.document_number', '111')
+            ->assertJsonPath('data.0.total', 2)
+            ->assertJsonPath('data.0.next_expires_at', today()->addDays(10)->toDateString())
+            ->assertJsonPath('data.0.items.0.item_name', 'UCI');
+
+        $this->getJson('/api/admin/habilitation/expiration-groups?window=all')
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.document_number', '222')
+            ->assertJsonPath('data.0.expired_count', 1)
+            ->assertJsonPath('data.0.total', 2)
+            ->assertJsonPath('data.1.document_number', '111');
+
+        $this->getJson('/api/admin/habilitation/expiration-groups?window=expired')
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.total', 1)
+            ->assertJsonPath('data.0.items.0.item_name', 'HUMANIZACION');
     }
 }

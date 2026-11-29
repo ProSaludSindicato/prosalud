@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Habilitation\ListHabilitationComplianceRequest;
 use App\Models\HabilitationAffiliateSnapshot;
 use App\Models\HabilitationHospital;
+use App\Services\Habilitation\HabilitationAffiliateSyncService;
 use App\Services\Habilitation\HabilitationCatalogService;
 use App\Services\Habilitation\HabilitationComplianceService;
 use Illuminate\Http\JsonResponse;
@@ -16,11 +17,13 @@ class HabilitationComplianceController extends Controller
     public function __construct(
         private HabilitationComplianceService $complianceService,
         private HabilitationCatalogService $catalog,
+        private HabilitationAffiliateSyncService $affiliateSync,
     ) {}
 
     public function index(ListHabilitationComplianceRequest $request): JsonResponse
     {
         $filters = $request->validated();
+        $prosanetLookup = $this->affiliateSync->lookupMissing($filters['search'] ?? null);
         $hospital = isset($filters['hospital_id']) ? HabilitationHospital::query()->find($filters['hospital_id']) : null;
 
         $rows = $this->complianceService->forAll(function ($query) use ($filters) {
@@ -64,6 +67,7 @@ class HabilitationComplianceController extends Controller
                 'with_pending' => $rows->filter(fn (array $row) => $row['compliance']['pending'] > 0)->count(),
                 'unmapped' => $rows->filter(fn (array $row) => $row['compliance']['profile'] === null)->count(),
             ],
+            'prosanet_lookup' => $prosanetLookup,
         ]);
     }
 

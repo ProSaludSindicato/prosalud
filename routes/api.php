@@ -187,11 +187,16 @@ Route::middleware(['auth.token', 'ensure.api.user'])->prefix('admin/habilitation
     Route::get('/exports/{batch}/download', [HabilitationExportController::class, 'download'])->middleware('permission:habilitation.view|habilitation.manage');
 
     Route::get('/expirations', [HabilitationMonitoringController::class, 'expirations'])->middleware('permission:habilitation.view|habilitation.manage');
+    Route::get('/expiration-groups', [HabilitationMonitoringController::class, 'groups'])->middleware('permission:habilitation.view|habilitation.manage');
     Route::get('/reminder-logs', [HabilitationMonitoringController::class, 'reminderLogs'])->middleware('permission:habilitation.view|habilitation.manage');
+    Route::get('/sync', [HabilitationMonitoringController::class, 'syncStatus'])->middleware('permission:habilitation.view|habilitation.manage');
+    Route::post('/sync', [HabilitationMonitoringController::class, 'sync'])->middleware('permission:habilitation.manage');
     Route::get('/compliance', [HabilitationComplianceController::class, 'index'])->middleware('permission:habilitation.view|habilitation.manage');
 
     Route::get('/parameters', [HabilitationParameterController::class, 'index'])->middleware('permission:habilitation.view|habilitation.manage');
+    Route::get('/parameters/spreadsheet', [HabilitationParameterController::class, 'exportSpreadsheet'])->middleware('permission:habilitation.view|habilitation.manage');
     Route::middleware('permission:habilitation.manage')->group(function () {
+        Route::post('/parameters/spreadsheet', [HabilitationParameterController::class, 'importSpreadsheet']);
         Route::post('/course-types', [HabilitationParameterController::class, 'storeCourseType']);
         Route::put('/course-types/{courseType}', [HabilitationParameterController::class, 'updateCourseType']);
         Route::delete('/course-types/{courseType}', [HabilitationParameterController::class, 'destroyCourseType']);
