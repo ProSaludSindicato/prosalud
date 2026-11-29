@@ -32,7 +32,7 @@ class HabilitationMonitoringController extends Controller
         $expirations = $this->filteredExpirations($validated)
             ->withCount('reminderLogs')
             ->orderBy('expires_at')
-            ->paginate(25);
+            ->paginate($validated['per_page'] ?? 25);
 
         return HabilitationExpirationResource::collection($expirations)->additional(['success' => true, 'prosanet_lookup' => $prosanetLookup]);
     }
@@ -56,7 +56,7 @@ class HabilitationMonitoringController extends Controller
             ->orderByRaw('case when sum(case when has_registered_expiration = 1 and expires_at < ? then 1 else 0 end) > 0 then 0 else 1 end', [$today])
             ->orderBy('first_expires_at')
             ->orderBy('document_number')
-            ->paginate(20);
+            ->paginate($validated['per_page'] ?? 20);
 
         $documentNumbers = $groups->getCollection()->pluck('document_number');
         $items = $this->filteredExpirations($validated)
@@ -147,9 +147,10 @@ class HabilitationMonitoringController extends Controller
         ], 202);
     }
 
-    public function reminderLogs(): AnonymousResourceCollection
+    public function reminderLogs(Request $request): AnonymousResourceCollection
     {
-        $logs = HabilitationReminderLog::query()->with('expiration')->latest('id')->paginate(25);
+        $perPage = min(100, max(5, $request->integer('per_page', 20)));
+        $logs = HabilitationReminderLog::query()->with('expiration')->latest('id')->paginate($perPage);
 
         return HabilitationReminderLogResource::collection($logs)->additional(['success' => true]);
     }

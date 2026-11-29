@@ -20,6 +20,7 @@ class ListHabilitationExpirationsRequest extends FormRequest
             'window' => ['nullable', 'in:expired,30,60,90,all'],
             'kind' => ['nullable', 'in:course,policy'],
             'search' => ['nullable', 'string', 'max:100'],
+            'per_page' => ['nullable', 'integer', 'min:5', 'max:100'],
         ];
     }
 

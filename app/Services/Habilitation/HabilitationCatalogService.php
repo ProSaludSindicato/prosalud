@@ -28,6 +28,11 @@ class HabilitationCatalogService
     private ?Collection $hospitals = null;
 
     /**
+     * @var array<string, HabilitationRequirementProfile|null>
+     */
+    private array $resolvedProfiles = [];
+
+    /**
      * Normaliza para comparar: sin tildes, en minúsculas, sin sufijos de género como "(A)" y sin signos.
      */
     public static function normalize(?string $value): string
@@ -171,7 +176,8 @@ class HabilitationCatalogService
      */
     private function hospitalNames(): array
     {
-        $this->hospitals ??= HabilitationHospital::query()->with('profiles.courseTypes')->get();
+        $this->hospitals ??= HabilitationHospital::query()->with('profiles.courseTypes')->get()
+            ->each(fn (HabilitationHospital $hospital) => $hospital->profiles->each->setRelation('hospital', $hospital));
 
         return $this->hospitals
             ->flatMap(fn (HabilitationHospital $hospital) => $hospital->searchableNames())
@@ -250,6 +256,17 @@ class HabilitationCatalogService
      * Perfil de requisitos del afiliado: dentro del hospital, el perfil con el alias de proceso más específico contenido en el cargo.
      */
     public function resolveProfile(?string $client, ?string $process): ?HabilitationRequirementProfile
+    {
+        // Muchos afiliados comparten hospital y cargo: se resuelve una vez por combinación.
+        $cacheKey = "{$client}|{$process}";
+        if (array_key_exists($cacheKey, $this->resolvedProfiles)) {
+            return $this->resolvedProfiles[$cacheKey];
+        }
+
+        return $this->resolvedProfiles[$cacheKey] = $this->findProfile($client, $process);
+    }
+
+    private function findProfile(?string $client, ?string $process): ?HabilitationRequirementProfile
     {
         $hospital = $this->matchHospital($client);
         $normalizedProcess = self::normalize($process);

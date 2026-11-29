@@ -330,4 +330,20 @@ class HabilitationAffiliateSyncTest extends TestCase
             ->assertJsonPath('data.0.total', 1)
             ->assertJsonPath('data.0.items.0.item_name', 'HUMANIZACION');
     }
+
+    public function test_expiration_tables_honor_rows_per_page(): void
+    {
+        $this->signIn();
+        foreach (range(1, 12) as $index) {
+            HabilitationExpiration::factory()->create(['document_number' => (string) (1000 + $index), 'expires_at' => today()->addDays($index)]);
+        }
+
+        $this->getJson('/api/admin/habilitation/expiration-groups?window=30&per_page=10')
+            ->assertOk()
+            ->assertJsonCount(10, 'data')
+            ->assertJsonPath('meta.per_page', 10)
+            ->assertJsonPath('meta.last_page', 2);
+        $this->getJson('/api/admin/habilitation/reminder-logs?per_page=30')->assertOk()->assertJsonPath('meta.per_page', 30);
+        $this->getJson('/api/admin/habilitation/compliance?per_page=50')->assertOk()->assertJsonPath('meta.per_page', 50);
+    }
 }
