@@ -18,7 +18,7 @@ class ListHabilitationComplianceRequest extends FormRequest
     {
         return [
             'hospital_id' => ['nullable', 'integer', 'exists:habilitation_hospitals,id'],
-            'status' => ['nullable', 'in:pending,compliant,unmapped'],
+            'status' => ['nullable', 'in:pending,compliant,unmapped,union_staff'],
             'search' => ['nullable', 'string', 'max:100'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:5', 'max:100'],

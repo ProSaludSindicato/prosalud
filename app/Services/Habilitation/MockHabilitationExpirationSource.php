@@ -43,6 +43,7 @@ class MockHabilitationExpirationSource implements HabilitationExpirationSource
                     'email' => $record['email'] ?? null,
                     'hospital' => $record['hospital'] ?? null,
                     'process' => $record['process'] ?? null,
+                    'has_active_agreement' => $record['has_active_agreement'] ?? filled($record['hospital'] ?? null),
                 ],
                 'items' => array_map(fn (array $item) => [
                     'kind' => $item['kind'],

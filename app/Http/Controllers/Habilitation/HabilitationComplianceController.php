@@ -38,17 +38,21 @@ class HabilitationComplianceController extends Controller
             $rows = $rows->filter(fn (array $row) => $this->catalog->matchHospital($row['snapshot']->hospital)?->id === $hospital->id);
         }
 
+        $rows = $rows->map(fn (array $row) => $row + ['group' => $this->groupOf($row)]);
+        $allRows = $rows;
+
         $rows = $rows->filter(fn (array $row) => match ($filters['status'] ?? null) {
             'pending' => $row['compliance']['pending'] > 0,
             'compliant' => $row['compliance']['profile'] !== null && $row['compliance']['pending'] === 0,
-            'unmapped' => $row['compliance']['profile'] === null,
+            'unmapped' => in_array($row['group'], ['unmapped_hospital', 'unmapped_process'], true),
+            'union_staff' => $row['group'] === 'union_staff',
             default => true,
         })->values();
 
         $perPage = (int) ($filters['per_page'] ?? 20);
         $page = (int) ($filters['page'] ?? 1);
         $paginator = new LengthAwarePaginator(
-            $rows->forPage($page, $perPage)->map(fn (array $row) => $this->present($row['snapshot'], $row['compliance']))->values(),
+            $rows->forPage($page, $perPage)->map(fn (array $row) => $this->present($row['snapshot'], $row['compliance']) + ['group' => $row['group']])->values(),
             $rows->count(),
             $perPage,
             $page,
@@ -64,11 +68,30 @@ class HabilitationComplianceController extends Controller
                 'total' => $paginator->total(),
             ],
             'summary' => [
-                'with_pending' => $rows->filter(fn (array $row) => $row['compliance']['pending'] > 0)->count(),
-                'unmapped' => $rows->filter(fn (array $row) => $row['compliance']['profile'] === null)->count(),
+                'with_pending' => $allRows->filter(fn (array $row) => $row['compliance']['pending'] > 0)->count(),
+                'unmapped' => $allRows->whereIn('group', ['unmapped_hospital', 'unmapped_process'])->count(),
+                'union_staff' => $allRows->where('group', 'union_staff')->count(),
             ],
             'prosanet_lookup' => $prosanetLookup,
         ]);
+    }
+
+    /**
+     * Grupo de quienes no tienen checklist: personal del sindicato, hospital no configurado o cargo sin perfil.
+     *
+     * @param  array{snapshot: HabilitationAffiliateSnapshot, compliance: array<string, mixed>}  $row
+     */
+    private function groupOf(array $row): ?string
+    {
+        if ($row['compliance']['profile'] !== null) {
+            return null;
+        }
+
+        return match (true) {
+            $this->catalog->isUnionStaff($row['snapshot']->hospital) => 'union_staff',
+            $this->catalog->matchHospital($row['snapshot']->hospital) === null => 'unmapped_hospital',
+            default => 'unmapped_process',
+        };
     }
 
     /**

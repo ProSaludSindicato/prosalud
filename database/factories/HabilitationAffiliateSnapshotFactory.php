@@ -21,7 +21,16 @@ class HabilitationAffiliateSnapshotFactory extends Factory
             'email' => fake()->safeEmail(),
             'hospital' => 'HMFS - BELLO',
             'process' => 'AUXILIAR DE ENFERMERIA - URGENCIAS',
+            'has_active_agreement' => true,
             'synced_at' => now(),
         ];
+    }
+
+    /**
+     * Afiliado sin convenio activo en ProSanet (retirado o inactivo).
+     */
+    public function withoutActiveAgreement(): static
+    {
+        return $this->state(fn () => ['hospital' => null, 'process' => null, 'has_active_agreement' => false]);
     }
 }

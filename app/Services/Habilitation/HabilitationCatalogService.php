@@ -236,6 +236,17 @@ class HabilitationCatalogService
     }
 
     /**
+     * Si el cliente del convenio es el personal administrativo del sindicato (p. ej. "ADMON").
+     */
+    public function isUnionStaff(?string $client): bool
+    {
+        $normalized = self::normalize($client);
+
+        return $normalized !== '' && collect(config('habilitation.union_staff_clients', []))
+            ->contains(fn (string $staffClient) => self::containsWords($normalized, self::normalize($staffClient)));
+    }
+
+    /**
      * Hospital del checklist que corresponde al cliente del convenio en ProSanet (p. ej. "HLM - GRUPO 1" → LA MARIA).
      */
     public function matchHospital(?string $client): ?HabilitationHospital

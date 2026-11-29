@@ -22,6 +22,8 @@ class HabilitationAffiliateSyncService
 
     public const STATUS_UNAVAILABLE = 'unavailable';
 
+    public const STATUS_INACTIVE = 'inactive';
+
     public function __construct(
         private HabilitationExpirationSource $source,
         private HabilitationCatalogService $catalog,
@@ -47,7 +49,8 @@ class HabilitationAffiliateSyncService
     /**
      * Al buscar por número de documento en el panel, trae de ProSanet al afiliado si aún no está en la copia local.
      *
-     * Devuelve null cuando la búsqueda no es un documento o el afiliado ya estaba sincronizado.
+     * Devuelve null cuando la búsqueda no es un documento o el afiliado ya estaba sincronizado y activo,
+     * e "inactive" cuando el afiliado no tiene convenio activo.
      *
      * @return array{status: string, synced_at: ?string}|null
      */
@@ -59,11 +62,16 @@ class HabilitationAffiliateSyncService
             return null;
         }
 
-        if (HabilitationAffiliateSnapshot::query()->where('document_number', $documentNumber)->exists()) {
-            return null;
+        $snapshot = HabilitationAffiliateSnapshot::query()->where('document_number', $documentNumber)->first();
+        $result = $snapshot ? null : $this->syncAffiliate($documentNumber);
+        $snapshot ??= HabilitationAffiliateSnapshot::query()->where('document_number', $documentNumber)->first();
+
+        // Se avisa por qué no aparece un afiliado retirado o inactivo: no se incluye en cumplimiento ni en vencimientos.
+        if ($snapshot && ! $snapshot->has_active_agreement) {
+            return ['status' => self::STATUS_INACTIVE, 'synced_at' => $snapshot->synced_at?->toIso8601String()];
         }
 
-        return $this->syncAffiliate($documentNumber);
+        return $result;
     }
 
     /**
@@ -113,6 +121,7 @@ class HabilitationAffiliateSyncService
                 'email' => $affiliate['email'],
                 'hospital' => $affiliate['hospital'],
                 'process' => $affiliate['process'],
+                'has_active_agreement' => $affiliate['has_active_agreement'] ?? filled($affiliate['hospital'] ?? null),
                 'synced_at' => $syncedAt,
             ],
         );

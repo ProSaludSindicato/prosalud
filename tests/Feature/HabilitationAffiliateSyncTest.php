@@ -12,9 +12,11 @@ use App\Models\User;
 use App\Services\Habilitation\HabilitationAffiliateSyncService;
 use App\Services\Habilitation\HabilitationComplianceService;
 use App\Services\Habilitation\HabilitationFullSyncService;
+use App\Services\Habilitation\HabilitationReminderService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -345,5 +347,39 @@ class HabilitationAffiliateSyncTest extends TestCase
             ->assertJsonPath('meta.last_page', 2);
         $this->getJson('/api/admin/habilitation/reminder-logs?per_page=30')->assertOk()->assertJsonPath('meta.per_page', 30);
         $this->getJson('/api/admin/habilitation/compliance?per_page=50')->assertOk()->assertJsonPath('meta.per_page', 50);
+    }
+
+    public function test_affiliates_without_active_agreement_are_left_out_of_expirations_and_reminders(): void
+    {
+        Mail::fake();
+        $this->signIn();
+        HabilitationAffiliateSnapshot::factory()->withoutActiveAgreement()->create(['document_number' => '3330001']);
+        HabilitationExpiration::factory()->create(['document_number' => '3330001', 'expires_at' => today()->addDays(30)]);
+        HabilitationExpiration::factory()->create(['document_number' => '3330002', 'expires_at' => today()->addDays(30)]);
+
+        $this->getJson('/api/admin/habilitation/expiration-groups?window=30')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.document_number', '3330002');
+
+        $result = app(HabilitationReminderService::class)->sendDueReminders(today());
+        $this->assertSame(1, $result['sent']);
+    }
+
+    public function test_searching_an_affiliate_without_active_agreement_explains_why_it_is_missing(): void
+    {
+        $this->signIn();
+        $this->records['4440001'] = [
+            'affiliate' => ['document_type' => 'CC', 'document_number' => '4440001', 'full_name' => 'RETIRADO', 'email' => null, 'hospital' => null, 'process' => null, 'has_active_agreement' => false],
+            'items' => [['kind' => 'course', 'item_name' => 'HUMANIZACION', 'issued_at' => '2025-01-01', 'expires_at' => '2027-01-01', 'source_status' => 'Vigente']],
+        ];
+
+        $this->getJson('/api/admin/habilitation/expiration-groups?window=all&search=4440001')
+            ->assertOk()
+            ->assertJsonPath('prosanet_lookup.status', 'inactive')
+            ->assertJsonCount(0, 'data');
+
+        $this->getJson('/api/admin/habilitation/compliance?search=4440001')->assertJsonPath('prosanet_lookup.status', 'inactive');
+        $this->assertSame(1, $this->calls);
     }
 }

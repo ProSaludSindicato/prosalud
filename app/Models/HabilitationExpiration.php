@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\HabilitationDocumentKind;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -47,5 +48,15 @@ class HabilitationExpiration extends Model
     public function reminderLogs(): HasMany
     {
         return $this->hasMany(HabilitationReminderLog::class);
+    }
+
+    /**
+     * Solo vencimientos de afiliados con convenio activo en ProSanet (excluye retirados e inactivos).
+     *
+     * @param  Builder<self>  $query
+     */
+    public function scopeOfActiveAffiliates(Builder $query): void
+    {
+        $query->whereIn('document_number', HabilitationAffiliateSnapshot::query()->where('has_active_agreement', true)->select('document_number'));
     }
 }

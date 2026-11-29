@@ -3,6 +3,8 @@
 namespace Database\Factories;
 
 use App\Enums\HabilitationDocumentKind;
+use App\Models\HabilitationAffiliateSnapshot;
+use App\Models\HabilitationExpiration;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
@@ -25,5 +27,24 @@ class HabilitationExpirationFactory extends Factory
             'expires_at' => now()->addDays(30)->toDateString(),
             'synced_at' => now(),
         ];
+    }
+
+    /**
+     * Como en la sincronización real, cada vencimiento pertenece a un afiliado sincronizado (activo, salvo que ya exista).
+     */
+    public function configure(): static
+    {
+        return $this->afterCreating(function (HabilitationExpiration $expiration) {
+            HabilitationAffiliateSnapshot::query()->firstOrCreate(
+                ['document_number' => $expiration->document_number],
+                [
+                    'document_type' => $expiration->document_type,
+                    'full_name' => $expiration->full_name,
+                    'email' => $expiration->email,
+                    'has_active_agreement' => true,
+                    'synced_at' => $expiration->synced_at ?? now(),
+                ],
+            );
+        });
     }
 }

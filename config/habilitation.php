@@ -48,6 +48,12 @@ return [
      * Cursos equivalentes: [curso con el que se registra => [cursos que también cubre]].
      * Un certificado de cualquiera de ellos se asigna al primero y cumple cualquiera de los requisitos del grupo.
      */
+    /*
+     * Clientes de ProSanet que corresponden al personal administrativo del sindicato (no a un hospital).
+     * No tienen checklist propio: sus cursos y pólizas se siguen en vencimientos, pero en cumplimiento se agrupan aparte.
+     */
+    'union_staff_clients' => ['ADMON'],
+
     'course_equivalences' => [
         48 => [47],
     ],

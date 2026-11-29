@@ -117,14 +117,15 @@ class HabilitationComplianceService
     }
 
     /**
-     * Cumplimiento de todos los afiliados sincronizados (opcionalmente filtrados por consulta), con carga anticipada.
+     * Cumplimiento de los afiliados con convenio activo (opcionalmente filtrados por consulta), con carga anticipada.
      *
      * @param  callable(\Illuminate\Database\Eloquent\Builder<HabilitationAffiliateSnapshot>): void|null  $scope
      * @return Collection<int, array{snapshot: HabilitationAffiliateSnapshot, compliance: array<string, mixed>}>
      */
     public function forAll(?callable $scope = null, ?CarbonInterface $today = null): Collection
     {
-        $query = HabilitationAffiliateSnapshot::query()->orderBy('full_name');
+        // Los afiliados sin convenio activo (retirados o inactivos) no tienen requisitos que cumplir.
+        $query = HabilitationAffiliateSnapshot::query()->where('has_active_agreement', true)->orderBy('full_name');
 
         if ($scope) {
             $scope($query);

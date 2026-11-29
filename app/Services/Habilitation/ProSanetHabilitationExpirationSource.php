@@ -101,6 +101,7 @@ class ProSanetHabilitationExpirationSource implements HabilitationExpirationSour
                 'email' => $afiliado['correo_personal'] ?? null,
                 'hospital' => $convenio['cliente'] ?? null,
                 'process' => $convenio['proceso'] ?? null,
+                'has_active_agreement' => $convenio !== null,
             ],
             'items' => $items,
         ];

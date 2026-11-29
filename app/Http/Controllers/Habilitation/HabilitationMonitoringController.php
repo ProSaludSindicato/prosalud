@@ -109,6 +109,7 @@ class HabilitationMonitoringController extends Controller
         $window = $filters['window'] ?? '30';
 
         return HabilitationExpiration::query()
+            ->ofActiveAffiliates()
             ->when($window !== 'all', fn ($query) => $query->where('has_registered_expiration', true))
             ->when($window === 'expired', fn ($query) => $query->where('expires_at', '<', today()))
             ->when(is_numeric($window), fn ($query) => $query->whereBetween('expires_at', [today(), today()->addDays((int) $window)]))

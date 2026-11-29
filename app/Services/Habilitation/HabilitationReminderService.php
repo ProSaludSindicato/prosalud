@@ -68,6 +68,7 @@ class HabilitationReminderService
         $result = ['sent' => 0, 'failed' => 0, 'skipped' => 0];
 
         $expirations = HabilitationExpiration::query()
+            ->ofActiveAffiliates()
             ->whereNotNull('email')
             ->where('has_registered_expiration', true)
             ->whereBetween('expires_at', [$today->toDateString(), $today->copy()->addDays(max($stages))->toDateString()])
@@ -120,6 +121,7 @@ class HabilitationReminderService
     public function sendWeeklyDigest(CarbonInterface $today, bool $dryRun = false): array
     {
         $expirations = HabilitationExpiration::query()
+            ->ofActiveAffiliates()
             ->where('has_registered_expiration', true)
             ->where('expires_at', '<=', $today->copy()->addDays(self::UPCOMING_DAYS)->toDateString())
             ->orderBy('expires_at')

@@ -18,12 +18,14 @@ class HabilitationAffiliateSnapshot extends Model
         'email',
         'hospital',
         'process',
+        'has_active_agreement',
         'synced_at',
     ];
 
     protected function casts(): array
     {
         return [
+            'has_active_agreement' => 'boolean',
             'synced_at' => 'datetime',
         ];
     }

@@ -219,16 +219,30 @@ class HabilitationComplianceTest extends TestCase
 
         HabilitationAffiliateSnapshot::factory()->create(['full_name' => 'CON PENDIENTES', 'hospital' => 'HMFS - BELLO', 'process' => 'AUXILIAR DE ENFERMERIA']);
         HabilitationAffiliateSnapshot::factory()->create(['full_name' => 'SIN PERFIL', 'hospital' => 'VENANCIO', 'process' => 'GESTOR']);
+        HabilitationAffiliateSnapshot::factory()->create(['full_name' => 'CONTADOR SINDICATO', 'hospital' => 'ADMON', 'process' => 'CONTADOR(A)']);
+        HabilitationAffiliateSnapshot::factory()->withoutActiveAgreement()->create(['full_name' => 'RETIRADO']);
 
         $this->getJson('/api/admin/habilitation/compliance?status=pending')
             ->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.full_name', 'CON PENDIENTES')
-            ->assertJsonPath('summary.unmapped', 0);
+            ->assertJsonPath('summary.unmapped', 1)
+            ->assertJsonPath('summary.union_staff', 1);
 
         $this->getJson('/api/admin/habilitation/compliance?status=unmapped')
             ->assertOk()
-            ->assertJsonPath('data.0.full_name', 'SIN PERFIL');
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.full_name', 'SIN PERFIL')
+            ->assertJsonPath('data.0.group', 'unmapped_hospital');
+
+        $this->getJson('/api/admin/habilitation/compliance?status=union_staff')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.full_name', 'CONTADOR SINDICATO');
+
+        $this->getJson('/api/admin/habilitation/compliance')
+            ->assertOk()
+            ->assertJsonCount(3, 'data');
     }
 
     public function test_affiliate_sees_their_requirements(): void
