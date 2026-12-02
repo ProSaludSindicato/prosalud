@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Http\Requests\Inventory\StoreProductRequest;
-use App\Models\InventoryCategory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Validator;
 use Tests\TestCase;
@@ -18,11 +17,11 @@ class InventorySizeApiTest extends TestCase
     public function test_api_request_accepts_traditional_sizes(): void
     {
         $category = \App\Models\InventoryCategory::create([
-            'name' => 'Test Category ' . uniqid(),
+            'name' => 'Test Category '.uniqid(),
         ]);
-        
-        $request = new StoreProductRequest();
-        
+
+        $request = new StoreProductRequest;
+
         $validator = Validator::make([
             'name' => 'Test T-Shirt',
             'category_id' => $category->id,
@@ -46,7 +45,7 @@ class InventorySizeApiTest extends TestCase
                     'min_stock' => 3,
                     'sku' => 'TSHIRT-3XL-001',
                 ],
-            ]
+            ],
         ], $request->rules());
 
         $this->assertTrue($validator->passes(), 'Traditional sizes should be valid');
@@ -59,11 +58,11 @@ class InventorySizeApiTest extends TestCase
     public function test_api_request_accepts_numeric_pants_sizes(): void
     {
         $category = \App\Models\InventoryCategory::create([
-            'name' => 'Test Category ' . uniqid(),
+            'name' => 'Test Category '.uniqid(),
         ]);
-        
-        $request = new StoreProductRequest();
-        
+
+        $request = new StoreProductRequest;
+
         $validator = Validator::make([
             'name' => 'Test Pants',
             'category_id' => $category->id,
@@ -87,11 +86,37 @@ class InventorySizeApiTest extends TestCase
                     'min_stock' => 3,
                     'sku' => 'PANTS-42-001',
                 ],
-            ]
+            ],
         ], $request->rules());
 
         $this->assertTrue($validator->passes(), 'Numeric pants sizes should be valid');
         $this->assertEmpty($validator->errors());
+    }
+
+    /**
+     * Test API request validation accepts every size offered by the frontend.
+     */
+    public function test_api_request_accepts_xxl_and_footwear_range_sizes(): void
+    {
+        $category = \App\Models\InventoryCategory::create([
+            'name' => 'Test Category '.uniqid(),
+        ]);
+
+        $variants = collect(['XXL', '35', '37 - 38', '43 - 44'])->map(fn (string $size): array => [
+            'size' => $size,
+            'stock' => 1,
+            'min_stock' => 1,
+            'sku' => 'SKU-'.str_replace(' ', '', $size),
+        ])->all();
+
+        $validator = Validator::make([
+            'name' => 'Test Mixed',
+            'category_id' => $category->id,
+            'variant_mode' => 'size',
+            'variants' => $variants,
+        ], (new StoreProductRequest)->rules());
+
+        $this->assertTrue($validator->passes(), json_encode($validator->errors()));
     }
 
     /**
@@ -100,11 +125,11 @@ class InventorySizeApiTest extends TestCase
     public function test_api_request_rejects_invalid_sizes(): void
     {
         $category = \App\Models\InventoryCategory::create([
-            'name' => 'Test Category ' . uniqid(),
+            'name' => 'Test Category '.uniqid(),
         ]);
-        
-        $request = new StoreProductRequest();
-        
+
+        $request = new StoreProductRequest;
+
         $validator = Validator::make([
             'name' => 'Test Product',
             'category_id' => $category->id,
@@ -116,14 +141,14 @@ class InventorySizeApiTest extends TestCase
                     'min_stock' => 5,
                     'sku' => 'INVALID-XXS-001',
                 ],
-            ]
+            ],
         ], $request->rules());
 
         $this->assertFalse($validator->passes(), 'Invalid sizes should be rejected');
         $this->assertTrue($validator->errors()->has('variants.0.size'));
-        
+
         $errorMessages = $validator->errors()->get('variants.0.size');
-        $this->assertContains('La talla debe ser una de las siguientes: XS, S, M, L, XL, 2XL, 3XL, 4XL, 5XL, o un número entre 6-18, 28-42, o 40-44.', $errorMessages);
+        $this->assertContains('La talla debe ser una de las siguientes: XS, S, M, L, XL, XXL, 3XL, 4XL, 5XL, un número entre 6-18, 28-44, o un rango de calzado como "37 - 38".', $errorMessages);
     }
 
     /**
@@ -132,11 +157,11 @@ class InventorySizeApiTest extends TestCase
     public function test_api_request_accepts_shoes_sizes(): void
     {
         $category = \App\Models\InventoryCategory::create([
-            'name' => 'Test Category ' . uniqid(),
+            'name' => 'Test Category '.uniqid(),
         ]);
-        
-        $request = new StoreProductRequest();
-        
+
+        $request = new StoreProductRequest;
+
         $validator = Validator::make([
             'name' => 'Test Shoes',
             'category_id' => $category->id,
@@ -160,7 +185,7 @@ class InventorySizeApiTest extends TestCase
                     'min_stock' => 4,
                     'sku' => 'SHOES-44-001',
                 ],
-            ]
+            ],
         ], $request->rules());
 
         $this->assertTrue($validator->passes(), 'Shoes sizes should be valid');
@@ -173,11 +198,11 @@ class InventorySizeApiTest extends TestCase
     public function test_api_request_accepts_mixed_sizes(): void
     {
         $category = \App\Models\InventoryCategory::create([
-            'name' => 'Test Category ' . uniqid(),
+            'name' => 'Test Category '.uniqid(),
         ]);
-        
-        $request = new StoreProductRequest();
-        
+
+        $request = new StoreProductRequest;
+
         $validator = Validator::make([
             'name' => 'Mixed Size Product',
             'category_id' => $category->id,
@@ -201,7 +226,7 @@ class InventorySizeApiTest extends TestCase
                     'min_stock' => 3,
                     'sku' => 'MIXED-14-001',
                 ],
-            ]
+            ],
         ], $request->rules());
 
         $this->assertTrue($validator->passes(), 'Mixed sizes should be valid');
@@ -214,11 +239,11 @@ class InventorySizeApiTest extends TestCase
     public function test_api_request_accepts_case_insensitive_sizes(): void
     {
         $category = \App\Models\InventoryCategory::create([
-            'name' => 'Test Category ' . uniqid(),
+            'name' => 'Test Category '.uniqid(),
         ]);
-        
-        $request = new StoreProductRequest();
-        
+
+        $request = new StoreProductRequest;
+
         $validator = Validator::make([
             'name' => 'Case Test Product',
             'category_id' => $category->id,
@@ -242,7 +267,7 @@ class InventorySizeApiTest extends TestCase
                     'min_stock' => 3,
                     'sku' => 'CASE-2XL-001',
                 ],
-            ]
+            ],
         ], $request->rules());
 
         $this->assertTrue($validator->passes(), 'Case insensitive sizes should be valid');
