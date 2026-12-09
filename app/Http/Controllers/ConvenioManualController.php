@@ -26,6 +26,7 @@ use App\Services\ConvenioFailedEmailRetryService;
 use App\Services\ConvenioGenerationService;
 use App\Services\ConvenioHistoryExcelExportService;
 use App\Services\ConvenioInvalidationService;
+use App\Services\ConvenioManagementMetricsService;
 use App\Services\ConvenioPdfStorageService;
 use App\Services\ConvenioPdfZipImportService;
 use App\Services\ConvenioPresidentSignReviewService;
@@ -499,7 +500,7 @@ class ConvenioManualController extends Controller
     /**
      * Get email tracking statistics.
      */
-    public function getStatistics(Request $request): JsonResponse
+    public function getStatistics(Request $request, ConvenioManagementMetricsService $managementMetrics): JsonResponse
     {
         $validator = Validator::make($request->all(), [
             'fecha_desde' => 'nullable|date',
@@ -657,6 +658,8 @@ class ConvenioManualController extends Controller
             'signing_derived' => $signingDerived,
             'satisfaction' => $satisfactionStats,
             'by_sede' => $bySede,
+            'process_times' => $digitalSigningEnabled ? $managementMetrics->processTimes($baseQuery) : null,
+            'management' => $managementMetrics->management($baseQuery),
         ];
 
         return response()->json([
