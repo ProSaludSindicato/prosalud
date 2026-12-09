@@ -4,9 +4,11 @@ namespace App\Console\Commands;
 
 use App\Enums\ConvenioPdfStage;
 use App\Models\ConvenioEmailTracking;
+use App\Models\ConvenioTrackingActivity;
 use App\Services\ConvenioCompletedEmailService;
 use App\Services\ConvenioPdfStorageService;
 use App\Services\ConvenioPresidentSignReviewService;
+use App\Services\ConvenioTrackingActivityRecorder;
 use Illuminate\Console\Command;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
@@ -29,6 +31,7 @@ class CompleteRejectedConvenioCommand extends Command
         ConvenioPdfStorageService $pdfStorage,
         ConvenioCompletedEmailService $completedEmailService,
         ConvenioPresidentSignReviewService $reviewService,
+        ConvenioTrackingActivityRecorder $activityRecorder,
     ): int {
         $records = $this->resolveRecords();
 
@@ -83,6 +86,8 @@ class CompleteRejectedConvenioCommand extends Command
                     }
                 }
 
+                $previousEstado = $record->signing_estado;
+
                 $record->update([
                     'signing_estado' => ConvenioEmailTracking::SIGNING_COMPLETADO,
                     'rechazado_at' => null,
@@ -90,6 +95,20 @@ class CompleteRejectedConvenioCommand extends Command
                     'president_sign_last_error' => null,
                     'completed_at' => now(),
                 ]);
+
+                $activityRecorder->record(
+                    $record,
+                    ConvenioTrackingActivity::ACTION_COMPLETED_BY_COMMAND,
+                    ConvenioTrackingActivity::SOURCE_CONSOLE,
+                    null,
+                    $previousEstado,
+                    ConvenioEmailTracking::SIGNING_COMPLETADO,
+                    [
+                        'command' => 'convenios:complete-rejected',
+                        'email_sent' => ! $this->option('no-email'),
+                        'os_user' => get_current_user(),
+                    ],
+                );
 
                 $reviewService->refreshBatchProgress($record->president_sign_batch_id);
 

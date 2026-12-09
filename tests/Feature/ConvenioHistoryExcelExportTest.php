@@ -271,4 +271,52 @@ class ConvenioHistoryExcelExportTest extends TestCase
         $this->assertSame('2026000001', (string) $detail->getCell('A2')->getValue());
         $this->assertSame('', (string) $detail->getCell('A3')->getValue());
     }
+
+    public function test_export_excel_includes_who_completed_the_convenio(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+
+        $reviewer = User::factory()->create(['name' => 'Revisora Convenios']);
+        ConvenioEmailTracking::factory()->create([
+            'documento' => '3000000001',
+            'estado' => 'enviado',
+            'signing_estado' => ConvenioEmailTracking::SIGNING_COMPLETADO,
+            'completed_by_user_id' => $reviewer->id,
+            'completed_at' => '2026-12-09 08:04:18',
+        ]);
+        ConvenioEmailTracking::factory()->create([
+            'documento' => '3000000002',
+            'estado' => 'enviado',
+            'signing_estado' => ConvenioEmailTracking::SIGNING_PENDIENTE_FIRMA,
+            'created_at' => now()->subDay(),
+        ]);
+
+        $user = User::factory()->create();
+        $user->givePermissionTo('document_signing.view');
+
+        $response = $this->exportAs($user);
+        $response->assertOk();
+
+        $detail = IOFactory::load($response->getFile()->getPathname())->getSheetByName('Detalle Convenios');
+        $columns = [];
+        $highestColumnIndex = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString($detail->getHighestColumn());
+        for ($col = 1; $col <= $highestColumnIndex; $col++) {
+            $letter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($col);
+            $columns[(string) $detail->getCell($letter.'1')->getValue()] = $letter;
+        }
+
+        $this->assertArrayHasKey('Completado por', $columns);
+        $this->assertArrayHasKey('Fecha completado', $columns);
+
+        $rows = [];
+        for ($row = 2; $row <= 3; $row++) {
+            $rows[(string) $detail->getCell('A'.$row)->getValue()] = $row;
+        }
+
+        $completedRow = $rows['3000000001'];
+        $pendingRow = $rows['3000000002'];
+        $this->assertSame('Revisora Convenios', (string) $detail->getCell($columns['Completado por'].$completedRow)->getValue());
+        $this->assertStringContainsString('2026', (string) $detail->getCell($columns['Fecha completado'].$completedRow)->getValue());
+        $this->assertSame('', (string) $detail->getCell($columns['Completado por'].$pendingRow)->getValue());
+    }
 }

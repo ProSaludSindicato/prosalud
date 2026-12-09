@@ -735,4 +735,9 @@ class ConvenioEmailTracking extends Model
     {
         return $this->belongsTo(User::class, 'completed_by_user_id');
     }
+
+    public function activities(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(ConvenioTrackingActivity::class, 'convenio_email_tracking_id');
+    }
 }
