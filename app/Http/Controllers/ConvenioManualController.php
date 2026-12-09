@@ -17,6 +17,8 @@ use App\Jobs\ProcessConvenioPdfZipJob;
 use App\Jobs\SendConvenioManualEmailJob;
 use App\Models\ConvenioEmailTracking;
 use App\Models\ConvenioPresidentSignBatch;
+use App\Models\ConvenioTrackingActivity;
+use App\Models\User;
 use App\Services\ConvenioAffiliateResignService;
 use App\Services\ConvenioDuplicateDetectionService;
 use App\Services\ConvenioExcelTemplateExportService;
@@ -211,8 +213,21 @@ class ConvenioManualController extends Controller
             $convenioData = $tracking->parentTracking?->convenio_data;
         }
 
-        $tracking->loadMissing('generatedBy:id,name,email');
+        $tracking->loadMissing([
+            'generatedBy:id,name,email',
+            'completedBy:id,name,email',
+            'presidentSignRequestedBy:id,name,email',
+        ]);
         $tracking->setAttribute('error_message', $tracking->resolveVisibleErrorMessage());
+
+        $activities = $tracking->activities()
+            ->with('user:id,name,email')
+            ->latest('created_at')
+            ->latest('id')
+            ->get()
+            ->map(fn (ConvenioTrackingActivity $activity): array => $activity->toTimelinePayload())
+            ->values()
+            ->all();
 
         return response()->json([
             'success' => true,
@@ -238,6 +253,17 @@ class ConvenioManualController extends Controller
                     'name' => $tracking->generatedBy->name,
                     'email' => $tracking->generatedBy->email,
                 ] : null,
+                'president_sign_requested_by' => $tracking->presidentSignRequestedBy ? [
+                    'id' => $tracking->presidentSignRequestedBy->id,
+                    'name' => $tracking->presidentSignRequestedBy->name,
+                    'email' => $tracking->presidentSignRequestedBy->email,
+                ] : null,
+                'completed_by' => $tracking->completedBy ? [
+                    'id' => $tracking->completedBy->id,
+                    'name' => $tracking->completedBy->name,
+                    'email' => $tracking->completedBy->email,
+                ] : null,
+                'activities' => $activities,
             ],
         ])->header('Cache-Control', 'private, no-store, no-cache, must-revalidate');
     }
@@ -896,10 +922,51 @@ class ConvenioManualController extends Controller
 
     public function showPresidentSignBatch(ConvenioPresidentSignBatch $batch): JsonResponse
     {
+        $batch->loadMissing('requestedBy:id,name,email');
+
         return response()->json([
             'success' => true,
-            'batch' => $batch->toProgressPayload(),
+            'batch' => array_merge($batch->toProgressPayload(), [
+                'requested_by' => $batch->requestedBy ? [
+                    'id' => $batch->requestedBy->id,
+                    'name' => $batch->requestedBy->name,
+                    'email' => $batch->requestedBy->email,
+                ] : null,
+                'completed_by_users' => $this->batchCompletedByUsers($batch),
+            ]),
         ]);
+    }
+
+    /**
+     * @return list<array{user: array{id: int, name: string, email: string}|null, total: int, first_completed_at: string|null, last_completed_at: string|null}>
+     */
+    private function batchCompletedByUsers(ConvenioPresidentSignBatch $batch): array
+    {
+        $rows = $batch->trackings()
+            ->where('signing_estado', ConvenioEmailTracking::SIGNING_COMPLETADO)
+            ->selectRaw('completed_by_user_id, COUNT(*) as total, MIN(completed_at) as first_completed_at, MAX(completed_at) as last_completed_at')
+            ->groupBy('completed_by_user_id')
+            ->get();
+
+        $users = User::query()
+            ->whereIn('id', $rows->pluck('completed_by_user_id')->filter()->all())
+            ->get(['id', 'name', 'email'])
+            ->keyBy('id');
+
+        return $rows
+            ->map(function ($row) use ($users): array {
+                $user = $row->completed_by_user_id !== null ? $users->get($row->completed_by_user_id) : null;
+
+                return [
+                    'user' => $user ? ['id' => $user->id, 'name' => $user->name, 'email' => $user->email] : null,
+                    'total' => (int) $row->total,
+                    'first_completed_at' => $row->first_completed_at ? \Carbon\Carbon::parse($row->first_completed_at)->toIso8601String() : null,
+                    'last_completed_at' => $row->last_completed_at ? \Carbon\Carbon::parse($row->last_completed_at)->toIso8601String() : null,
+                ];
+            })
+            ->sortByDesc('total')
+            ->values()
+            ->all();
     }
 
     public function listPresidentSignBatchTrackings(Request $request, ConvenioPresidentSignBatch $batch): JsonResponse
@@ -1077,6 +1144,7 @@ class ConvenioManualController extends Controller
             $reviewService->markReviewError(
                 $tracking,
                 is_string($reason) ? $reason : null,
+                (int) auth()->id(),
             );
         } catch (\InvalidArgumentException $exception) {
             return response()->json([
@@ -1158,6 +1226,7 @@ class ConvenioManualController extends Controller
         $result = $reviewService->markReviewErrorMany(
             $validated['tracking_ids'],
             $validated['reason'] ?? null,
+            (int) auth()->id(),
         );
 
         return response()->json([

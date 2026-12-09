@@ -119,6 +119,7 @@ class ConvenioHistoryExcelExportService
         return ConvenioEmailTracking::query()
             ->with([
                 'generatedBy:id,name,email',
+                'completedBy:id,name,email',
                 'parentTracking:id,convenio_data',
             ])
             ->applyHistoryFilters($filters, $digitalSigningEnabled)
@@ -324,6 +325,8 @@ class ConvenioHistoryExcelExportService
             'Celular',
             'TEST',
             'Generado por',
+            'Completado por',
+            'Fecha completado',
             'PDF original',
             'PDF firmado',
         ]);
@@ -366,6 +369,8 @@ class ConvenioHistoryExcelExportService
             $this->convenioDataValue($tracking, 'celular'),
             $tracking->isTestRecord() ? 'Sí' : 'No',
             (string) ($tracking->generatedBy?->name ?? ''),
+            (string) ($tracking->completedBy?->name ?? ''),
+            $this->formatDateTime($tracking->completed_at),
             $this->hasOriginalPdf($tracking) ? 'Sí' : 'No',
             $this->hasSignedPdf($tracking) ? 'Sí' : 'No',
         ]);

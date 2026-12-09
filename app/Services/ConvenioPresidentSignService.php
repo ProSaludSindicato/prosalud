@@ -6,13 +6,19 @@ use App\Jobs\ApplyPresidentSignatureJob;
 use App\Jobs\EnqueuePresidentSignBatchJob;
 use App\Models\ConvenioEmailTracking;
 use App\Models\ConvenioPresidentSignBatch;
+use App\Models\ConvenioTrackingActivity;
 use App\Support\ConvenioAutoSign;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 
 class ConvenioPresidentSignService
 {
+    public function __construct(
+        private ConvenioTrackingActivityRecorder $activityRecorder,
+    ) {}
+
     public function isEnabled(): bool
     {
         return ConvenioAutoSign::enabled();
@@ -23,8 +29,12 @@ class ConvenioPresidentSignService
         return ConvenioAutoSign::bulkEnabled();
     }
 
-    public function queue(ConvenioEmailTracking $tracking, ?int $requestedByUserId = null, ?int $batchId = null): void
-    {
+    public function queue(
+        ConvenioEmailTracking $tracking,
+        ?int $requestedByUserId = null,
+        ?int $batchId = null,
+        string $source = ConvenioTrackingActivity::SOURCE_WEB,
+    ): void {
         if (! $this->isEnabled()) {
             throw new InvalidArgumentException('La autofirma del presidente no está habilitada.');
         }
@@ -65,6 +75,19 @@ class ConvenioPresidentSignService
             throw new InvalidArgumentException('El convenio no está listo para firma del presidente.');
         }
 
+        $previousEstado = $tracking->signing_estado;
+        $tracking->forceFill($update)->syncOriginalAttributes(array_keys($update));
+
+        $this->activityRecorder->record(
+            $tracking,
+            ConvenioTrackingActivity::ACTION_PRESIDENT_SIGN_REQUESTED,
+            $source,
+            $requestedByUserId,
+            $previousEstado,
+            ConvenioEmailTracking::SIGNING_FIRMANDO_PRESIDENTE,
+            ['require_review' => $this->resolveRequireReview($batchId)],
+        );
+
         ApplyPresidentSignatureJob::dispatch($tracking->id);
     }
 
@@ -88,6 +111,8 @@ class ConvenioPresidentSignService
             'status' => ConvenioPresidentSignBatch::STATUS_PROCESSING,
             'require_review' => ConvenioAutoSign::requireReview(),
         ]);
+
+        $this->logBatchCreated($batch);
 
         $rejected = [];
         $eligibleIds = [];
@@ -198,6 +223,8 @@ class ConvenioPresidentSignService
             'require_review' => ConvenioAutoSign::requireReview(),
         ]);
 
+        $this->logBatchCreated($batch);
+
         EnqueuePresidentSignBatchJob::dispatch($batch->id);
 
         return [
@@ -235,7 +262,7 @@ class ConvenioPresidentSignService
                 }
 
                 try {
-                    $this->queue($tracking, $batch->requested_by_user_id, $batch->id);
+                    $this->queue($tracking, $batch->requested_by_user_id, $batch->id, ConvenioTrackingActivity::SOURCE_QUEUE);
                     $accepted++;
                 } catch (InvalidArgumentException $exception) {
                     $rejected[] = [
@@ -256,7 +283,7 @@ class ConvenioPresidentSignService
                 ->chunkById(100, function ($trackings) use ($batch, &$accepted): void {
                     foreach ($trackings as $tracking) {
                         try {
-                            $this->queue($tracking, $batch->requested_by_user_id, $batch->id);
+                            $this->queue($tracking, $batch->requested_by_user_id, $batch->id, ConvenioTrackingActivity::SOURCE_QUEUE);
                             $accepted++;
                         } catch (InvalidArgumentException) {
                             // Otro proceso pudo reclamar el registro entre el conteo y el encolado.
@@ -337,6 +364,38 @@ class ConvenioPresidentSignService
         }
 
         return $query;
+    }
+
+    private function resolveRequireReview(?int $batchId): bool
+    {
+        if ($batchId !== null) {
+            $batchReview = ConvenioPresidentSignBatch::query()
+                ->where('id', $batchId)
+                ->value('require_review');
+
+            if ($batchReview !== null) {
+                return (bool) $batchReview;
+            }
+        }
+
+        return ConvenioAutoSign::requireReview();
+    }
+
+    private function logBatchCreated(ConvenioPresidentSignBatch $batch): void
+    {
+        $request = app()->bound('request') ? app('request') : null;
+
+        Log::info('[AUTO SIGN] Lote de firma del presidente creado', [
+            'batch_id' => $batch->id,
+            'requested_by_user_id' => $batch->requested_by_user_id,
+            'scope' => $batch->scope,
+            'date_from' => $batch->date_from?->format('Y-m-d'),
+            'date_to' => $batch->date_to?->format('Y-m-d'),
+            'total' => $batch->total,
+            'require_review' => (bool) $batch->require_review,
+            'ip' => $request?->ip(),
+            'user_agent' => $request?->userAgent(),
+        ]);
     }
 
     private function assertNoActiveBatch(): void

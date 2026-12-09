@@ -6,9 +6,11 @@ use App\Enums\ConvenioPdfStage;
 use App\Exceptions\AutoSignApiException;
 use App\Models\ConvenioEmailTracking;
 use App\Models\ConvenioPresidentSignBatch;
+use App\Models\ConvenioTrackingActivity;
 use App\Services\AutoSignApiService;
 use App\Services\ConvenioCompletedEmailService;
 use App\Services\ConvenioPdfStorageService;
+use App\Services\ConvenioTrackingActivityRecorder;
 use App\Support\ConvenioAutoSign;
 use App\Support\ConvenioRateLimiter;
 use Illuminate\Bus\Queueable;
@@ -94,6 +96,13 @@ class ApplyPresidentSignatureJob implements ShouldBeUnique, ShouldQueue
 
         $requireReview = $this->resolveRequireReview($tracking);
 
+        $activityRecorder = app(ConvenioTrackingActivityRecorder::class);
+        $signMetadata = [
+            'require_review' => $requireReview,
+            'detection_method' => $result->detectionMethod,
+            'page' => $result->page,
+        ];
+
         if ($requireReview) {
             $tracking->update([
                 'pdf_final_path' => $finalPath,
@@ -101,6 +110,16 @@ class ApplyPresidentSignatureJob implements ShouldBeUnique, ShouldQueue
                 'firmado_presidente_at' => now(),
                 'president_sign_last_error' => null,
             ]);
+
+            $activityRecorder->record(
+                $tracking,
+                ConvenioTrackingActivity::ACTION_PRESIDENT_SIGNED,
+                ConvenioTrackingActivity::SOURCE_QUEUE,
+                null,
+                ConvenioEmailTracking::SIGNING_FIRMANDO_PRESIDENTE,
+                ConvenioEmailTracking::SIGNING_PENDIENTE_REVISION,
+                $signMetadata,
+            );
         } else {
             $tracking->update([
                 'pdf_final_path' => $finalPath,
@@ -117,11 +136,33 @@ class ApplyPresidentSignatureJob implements ShouldBeUnique, ShouldQueue
                     'completed_at' => now(),
                     'completed_email_last_error' => null,
                 ]);
+
+                $activityRecorder->record(
+                    $tracking,
+                    ConvenioTrackingActivity::ACTION_AUTO_COMPLETED,
+                    ConvenioTrackingActivity::SOURCE_QUEUE,
+                    null,
+                    ConvenioEmailTracking::SIGNING_FIRMANDO_PRESIDENTE,
+                    ConvenioEmailTracking::SIGNING_COMPLETADO,
+                    array_merge($signMetadata, [
+                        'requested_by_user_id' => $tracking->president_sign_requested_by_user_id,
+                    ]),
+                );
             } catch (Throwable $exception) {
                 $tracking->update([
                     'signing_estado' => ConvenioEmailTracking::SIGNING_PENDIENTE_REVISION,
                     'completed_email_last_error' => $exception->getMessage() ?: 'No se pudo enviar el correo del convenio completado.',
                 ]);
+
+                $activityRecorder->record(
+                    $tracking,
+                    ConvenioTrackingActivity::ACTION_PRESIDENT_SIGNED,
+                    ConvenioTrackingActivity::SOURCE_QUEUE,
+                    null,
+                    ConvenioEmailTracking::SIGNING_FIRMANDO_PRESIDENTE,
+                    ConvenioEmailTracking::SIGNING_PENDIENTE_REVISION,
+                    array_merge($signMetadata, ['email_error' => $tracking->completed_email_last_error]),
+                );
             }
         }
 
@@ -129,6 +170,9 @@ class ApplyPresidentSignatureJob implements ShouldBeUnique, ShouldQueue
 
         Log::info('[AUTO SIGN] Firma del presidente aplicada', [
             'tracking_id' => $tracking->id,
+            'batch_id' => $tracking->president_sign_batch_id,
+            'requested_by_user_id' => $tracking->president_sign_requested_by_user_id,
+            'signing_estado' => $tracking->signing_estado,
             'detection_method' => $result->detectionMethod,
             'page' => $result->page,
             'duration_ms' => $result->durationMs,
@@ -138,13 +182,27 @@ class ApplyPresidentSignatureJob implements ShouldBeUnique, ShouldQueue
 
     public function failed(?Throwable $exception): void
     {
-        ConvenioEmailTracking::query()
+        $updated = ConvenioEmailTracking::query()
             ->where('id', $this->trackingId)
             ->where('signing_estado', ConvenioEmailTracking::SIGNING_FIRMANDO_PRESIDENTE)
             ->update([
                 'signing_estado' => ConvenioEmailTracking::SIGNING_ERROR_FIRMA_PRESIDENTE,
                 'president_sign_last_error' => $this->safeMessage($exception),
             ]);
+
+        $failedTracking = $updated > 0 ? ConvenioEmailTracking::query()->find($this->trackingId) : null;
+
+        if ($failedTracking !== null) {
+            app(ConvenioTrackingActivityRecorder::class)->record(
+                $failedTracking,
+                ConvenioTrackingActivity::ACTION_PRESIDENT_SIGN_FAILED,
+                ConvenioTrackingActivity::SOURCE_QUEUE,
+                null,
+                ConvenioEmailTracking::SIGNING_FIRMANDO_PRESIDENTE,
+                ConvenioEmailTracking::SIGNING_ERROR_FIRMA_PRESIDENTE,
+                ['error' => $this->safeMessage($exception)],
+            );
+        }
 
         $batchId = ConvenioEmailTracking::query()
             ->where('id', $this->trackingId)

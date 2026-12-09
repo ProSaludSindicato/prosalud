@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\ConvenioEmailTracking;
+use App\Models\ConvenioTrackingActivity;
+use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use Throwable;
 
@@ -10,13 +12,23 @@ class ConvenioPresidentSignReviewService
 {
     public function __construct(
         private ConvenioCompletedEmailService $completedEmailService,
+        private ConvenioTrackingActivityRecorder $activityRecorder,
     ) {}
 
-    public function complete(ConvenioEmailTracking $tracking, int $userId): void
-    {
+    /**
+     * @param  array<string, mixed>  $metadata
+     */
+    public function complete(
+        ConvenioEmailTracking $tracking,
+        int $userId,
+        string $source = ConvenioTrackingActivity::SOURCE_WEB,
+        array $metadata = [],
+    ): void {
         if (! $tracking->isEligibleForReviewComplete()) {
             throw new InvalidArgumentException('El convenio no está pendiente de revisión o no tiene PDF final.');
         }
+
+        $previousEstado = $tracking->signing_estado;
 
         $tracking->update([
             'completed_by_user_id' => $userId,
@@ -25,9 +37,19 @@ class ConvenioPresidentSignReviewService
         try {
             $this->completedEmailService->send($tracking->fresh());
         } catch (Throwable $exception) {
-            throw new InvalidArgumentException(
-                $exception->getMessage() ?: 'No se pudo enviar el correo al afiliado. El convenio sigue pendiente de revisión.',
+            $message = $exception->getMessage() ?: 'No se pudo enviar el correo al afiliado. El convenio sigue pendiente de revisión.';
+
+            $this->activityRecorder->record(
+                $tracking,
+                ConvenioTrackingActivity::ACTION_COMPLETE_FAILED,
+                $source,
+                $userId,
+                $previousEstado,
+                $previousEstado,
+                array_merge($metadata, ['error' => $message]),
             );
+
+            throw new InvalidArgumentException($message);
         }
 
         $tracking->update([
@@ -35,6 +57,16 @@ class ConvenioPresidentSignReviewService
             'completed_at' => now(),
             'completed_email_last_error' => null,
         ]);
+
+        $this->activityRecorder->record(
+            $tracking,
+            ConvenioTrackingActivity::ACTION_COMPLETED,
+            $source,
+            $userId,
+            $previousEstado,
+            ConvenioEmailTracking::SIGNING_COMPLETADO,
+            $metadata,
+        );
 
         $this->refreshBatchProgress($tracking->president_sign_batch_id);
     }
@@ -47,6 +79,14 @@ class ConvenioPresidentSignReviewService
     {
         $rejected = [];
         $accepted = 0;
+        $metadata = ['bulk_size' => count($trackingIds)];
+
+        Log::info('[CONVENIO TRAZABILIDAD] Completado en bloque solicitado', [
+            'user_id' => $userId,
+            'total' => count($trackingIds),
+            'tracking_ids' => $trackingIds,
+            'ip' => app()->bound('request') ? app('request')->ip() : null,
+        ]);
 
         $trackings = ConvenioEmailTracking::query()
             ->whereIn('id', $trackingIds)
@@ -66,7 +106,7 @@ class ConvenioPresidentSignReviewService
             }
 
             try {
-                $this->complete($tracking, $userId);
+                $this->complete($tracking, $userId, ConvenioTrackingActivity::SOURCE_WEB_BULK, $metadata);
                 $accepted++;
             } catch (InvalidArgumentException $exception) {
                 $rejected[] = [
@@ -76,22 +116,45 @@ class ConvenioPresidentSignReviewService
             }
         }
 
+        Log::info('[CONVENIO TRAZABILIDAD] Completado en bloque finalizado', [
+            'user_id' => $userId,
+            'accepted' => $accepted,
+            'rejected' => count($rejected),
+        ]);
+
         return [
             'accepted' => $accepted,
             'rejected' => $rejected,
         ];
     }
 
-    public function markReviewError(ConvenioEmailTracking $tracking, ?string $reason = null): void
-    {
+    public function markReviewError(
+        ConvenioEmailTracking $tracking,
+        ?string $reason = null,
+        ?int $userId = null,
+        string $source = ConvenioTrackingActivity::SOURCE_WEB,
+    ): void {
         if (! $tracking->isEligibleForReviewError()) {
             throw new InvalidArgumentException('El convenio no está pendiente de revisión.');
         }
 
+        $previousEstado = $tracking->signing_estado;
+        $finalReason = $reason ?: 'Rechazado durante la revisión del convenio.';
+
         $tracking->update([
             'signing_estado' => ConvenioEmailTracking::SIGNING_ERROR_FIRMA_PRESIDENTE,
-            'president_sign_last_error' => $reason ?: 'Rechazado durante la revisión del convenio.',
+            'president_sign_last_error' => $finalReason,
         ]);
+
+        $this->activityRecorder->record(
+            $tracking,
+            ConvenioTrackingActivity::ACTION_REVIEW_REJECTED,
+            $source,
+            $userId,
+            $previousEstado,
+            ConvenioEmailTracking::SIGNING_ERROR_FIRMA_PRESIDENTE,
+            ['reason' => $finalReason],
+        );
 
         $this->refreshBatchProgress($tracking->president_sign_batch_id);
     }
@@ -100,7 +163,7 @@ class ConvenioPresidentSignReviewService
      * @param  list<int>  $trackingIds
      * @return array{accepted: int, rejected: list<array{tracking_id: int, reason: string}>}
      */
-    public function markReviewErrorMany(array $trackingIds, ?string $reason = null): array
+    public function markReviewErrorMany(array $trackingIds, ?string $reason = null, ?int $userId = null): array
     {
         $rejected = [];
         $accepted = 0;
@@ -123,7 +186,7 @@ class ConvenioPresidentSignReviewService
             }
 
             try {
-                $this->markReviewError($tracking, $reason);
+                $this->markReviewError($tracking, $reason, $userId, ConvenioTrackingActivity::SOURCE_WEB_BULK);
                 $accepted++;
             } catch (InvalidArgumentException $exception) {
                 $rejected[] = [
