@@ -74,15 +74,26 @@ class AnnualImpactReportCommandTest extends TestCase
         $this->assertSame(1, $report['overview']['returning_affiliates']);
         $this->assertSame(1, $report['staff']['staff_with_activity']);
 
-        $this->assertGreaterThan(0, $report['time_saved']['totals']['hours_saved']);
-        $this->assertSame(46_000_000, $report['time_saved']['return_on_investment']['investment_total_cop']);
-        $this->assertEquals(20_000, $report['time_saved']['return_on_investment']['hourly_cost_cop']);
+        $this->assertFalse($report['time_saved']['estimated']);
+        $this->assertArrayNotHasKey('hours_saved', $report['time_saved']['totals']);
+        $this->assertFalse($report['time_saved']['return_on_investment']['available']);
+        $this->assertSame(8, $report['time_saved']['totals']['transactions']);
+        $this->assertSame(46_000_000, $report['time_saved']['investment']['total_cop']);
+        $this->assertSame(3, $report['time_saved']['investment']['months_in_operation']);
+        $this->assertSame(5_750_000, $report['time_saved']['investment']['cost_per_transaction_cop']);
+        $this->assertSame(11_500_000, $report['time_saved']['investment']['cost_per_affiliate_served_cop']);
+        $this->assertSame(10_222, $report['time_saved']['investment']['cost_per_affiliate_in_base_per_month_cop']);
+        $this->assertEquals(0.3, $report['overview']['affiliate_reach_percentage']);
+        $this->assertStringNotContainsString('Horas de trabajo ahorradas', $files['headline_kpis.csv']);
+        $this->assertStringContainsString('Costo por trámite o registro digital', $files['headline_kpis.csv']);
+        $this->assertArrayNotHasKey('time_saved_estimate.csv', $files);
+        $this->assertArrayHasKey('investment.csv', $files);
 
         $this->assertStringContainsString('Convenios firmados digitalmente', $files['headline_kpis.csv']);
         $this->assertStringContainsString('Certificados generados automáticamente', $files['headline_kpis.csv']);
         $this->assertStringContainsString('2026-03', $files['monthly_overview.csv']);
         $this->assertArrayHasKey('LEEME.txt', $files);
-        $this->assertArrayHasKey('time_saved.csv', $files);
+        $this->assertArrayHasKey('digital_transactions.csv', $files);
     }
 
     public function test_it_measures_assemblies_deliveries_inventory_and_wellness(): void
@@ -221,26 +232,34 @@ class AnnualImpactReportCommandTest extends TestCase
         $this->assertSame([], $report['errors']);
         $this->assertSame(0, $report['requests']['total']);
         $this->assertSame(0, $report['overview']['unique_affiliates']);
-        $this->assertEquals(0, $report['time_saved']['totals']['hours_saved']);
+        $this->assertSame(0, $report['time_saved']['totals']['transactions']);
+        $this->assertNull($report['time_saved']['investment']['cost_per_transaction_cop']);
     }
 
-    public function test_it_applies_investment_hourly_cost_and_affiliate_base_overrides(): void
+    public function test_it_adds_the_estimated_savings_scenario_only_when_requested(): void
     {
         $this->seedActivity();
 
         $this->artisan('metrics:annual-impact', [
             '--from' => '2026-01-01',
             '--to' => '2026-03-31',
+            '--estimate-savings' => true,
             '--investment' => '1000000',
             '--hourly-cost' => '50000',
             '--affiliate-base' => '10',
         ])->assertSuccessful();
 
-        $report = json_decode($this->exportedFiles()['metrics.json'], true);
+        $files = $this->exportedFiles();
+        $report = json_decode($files['metrics.json'], true);
         $roi = $report['time_saved']['return_on_investment'];
 
+        $this->assertTrue($report['time_saved']['estimated']);
+        $this->assertGreaterThan(0, $report['time_saved']['totals']['hours_saved']);
         $this->assertSame(1_000_000, $roi['investment_total_cop']);
+        $this->assertSame(1_000_000, $report['time_saved']['investment']['total_cop']);
         $this->assertEquals(50000, $roi['hourly_cost_cop']);
+        $this->assertArrayHasKey('time_saved_estimate.csv', $files);
+        $this->assertStringContainsString('Escenario estimado', $files['headline_kpis.csv']);
         $this->assertSame((int) round($report['time_saved']['totals']['hours_saved'] * 50000), $roi['value_generated_cop']);
         $this->assertEquals(40.0, $report['overview']['affiliate_reach_percentage']);
     }

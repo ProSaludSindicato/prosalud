@@ -41,12 +41,13 @@ class ExecutiveValueSection extends AbstractSection
                 'outside_business_hours_share' => data_get($results, 'overview.outside_business_hours_share'),
                 'self_service_transactions' => data_get($results, 'overview.self_service_transactions'),
             ],
-            'savings' => [
-                'time_saved' => data_get($results, 'time_saved.totals'),
-                'paper' => data_get($results, 'time_saved.paper'),
-                'return_on_investment' => collect(data_get($results, 'time_saved.return_on_investment', []))
-                    ->except('cumulative_value_by_month')
-                    ->all(),
+            'investment' => [
+                'measured' => data_get($results, 'time_saved.investment'),
+                'digital_transactions' => data_get($results, 'time_saved.totals.transactions'),
+                'paperless_documents' => data_get($results, 'time_saved.paper'),
+                'estimated_scenario' => data_get($results, 'time_saved.estimated')
+                    ? collect(data_get($results, 'time_saved.return_on_investment', []))->except('cumulative_value_by_month')->all()
+                    : null,
             ],
             'trust' => [
                 'convenio_satisfaction_average' => data_get($results, 'convenios.satisfaction.average_score'),
@@ -188,22 +189,25 @@ class ExecutiveValueSection extends AbstractSection
         $add('Eficiencia', 'Solicitudes de afiliados gestionadas', data_get($results, 'requests.total'),
             $n(data_get($results, 'requests.total')).' solicitudes radicadas y respondidas en línea.', 'requests.total');
 
-        $add('Ahorro', 'Horas de trabajo ahorradas', data_get($results, 'time_saved.totals.hours_saved'),
-            'Se ahorraron cerca de '.$n(data_get($results, 'time_saved.totals.hours_saved')).' horas de trabajo administrativo.', 'time_saved.totals.hours_saved');
-        $add('Ahorro', 'Meses de un funcionario de tiempo completo', data_get($results, 'time_saved.totals.fte_months_saved'),
-            'Equivale a '.$n(data_get($results, 'time_saved.totals.fte_months_saved'), 1).' meses de trabajo de una persona de tiempo completo.', 'time_saved.totals.fte_months_saved');
-        $add('Ahorro', 'Hojas de papel evitadas', data_get($results, 'time_saved.paper.total_sheets'),
-            'Se evitaron unas '.$n(data_get($results, 'time_saved.paper.total_sheets')).' hojas impresas.', 'time_saved.paper.total_sheets');
-        $add('Ahorro', 'Inversión total (COP)', $roi['investment_total_cop'] ?? null,
-            'Inversión total en la plataforma: $'.$n($roi['investment_total_cop'] ?? 0).'.', 'time_saved.return_on_investment.investment');
-        $add('Ahorro', 'Valor del tiempo ahorrado (COP)', $roi['value_generated_cop'] ?? null,
-            'El tiempo ahorrado equivale a $'.$n($roi['value_generated_cop'] ?? 0).' en costo de personal.', 'time_saved.return_on_investment.value_generated_cop');
-        $add('Ahorro', 'Retorno de la inversión (%)', $roi['roi_percentage'] ?? null,
-            'Retorno de la inversión estimado: '.$n($roi['roi_percentage'] ?? 0, 1).' %.', 'time_saved.return_on_investment.roi_percentage');
-        $add('Ahorro', 'Mes en que se recuperó la inversión', $roi['payback_month'] ?? null,
-            'La inversión se recuperó en '.($roi['payback_month'] ?? '').' con el tiempo ahorrado acumulado.', 'time_saved.return_on_investment.payback_month');
-        $add('Ahorro', 'Costo por trámite digital (COP)', $roi['cost_per_transaction_cop'] ?? null,
-            'Cada trámite digital le costó a ProSalud cerca de $'.$n($roi['cost_per_transaction_cop'] ?? 0).' en inversión.', 'time_saved.return_on_investment.cost_per_transaction_cop');
+        $investment = data_get($results, 'time_saved.investment', []);
+        $add('Inversión', 'Inversión total (COP)', $investment['total_cop'] ?? null,
+            'Inversión total en la plataforma: $'.$n($investment['total_cop'] ?? 0).'.', 'time_saved.investment.total_cop');
+        $add('Inversión', 'Costo por trámite o registro digital (COP)', $investment['cost_per_transaction_cop'] ?? null,
+            'Cada trámite o registro digital costó cerca de $'.$n($investment['cost_per_transaction_cop'] ?? 0).' de la inversión.', 'time_saved.investment.cost_per_transaction_cop');
+        $add('Inversión', 'Costo por afiliado atendido (COP)', $investment['cost_per_affiliate_served_cop'] ?? null,
+            'La inversión equivale a $'.$n($investment['cost_per_affiliate_served_cop'] ?? 0).' por cada afiliado que usó la plataforma.', 'time_saved.investment.cost_per_affiliate_served_cop');
+        $add('Inversión', 'Costo mensual por afiliado (COP)', $investment['cost_per_affiliate_in_base_per_month_cop'] ?? null,
+            'Repartida entre todos los afiliados, la plataforma cuesta cerca de $'.$n($investment['cost_per_affiliate_in_base_per_month_cop'] ?? 0)
+            .' por afiliado al mes ('.$n($investment['months_in_operation'] ?? 0).' meses en operación).', 'time_saved.investment.cost_per_affiliate_in_base_per_month_cop');
+        $add('Inversión', 'Documentos sin imprimir', data_get($results, 'time_saved.paper.total_sheets'),
+            $n(data_get($results, 'time_saved.paper.total_sheets')).' documentos se firmaron o generaron sin papel.', 'time_saved.paper');
+
+        if (data_get($results, 'time_saved.estimated')) {
+            $add('Escenario estimado', 'Horas de trabajo ahorradas (estimado)', data_get($results, 'time_saved.totals.hours_saved'),
+                'Con los supuestos de tiempo configurados, se habrían ahorrado cerca de '.$n(data_get($results, 'time_saved.totals.hours_saved')).' horas.', 'time_saved.totals.hours_saved');
+            $add('Escenario estimado', 'Retorno de la inversión (estimado, %)', $roi['roi_percentage'] ?? null,
+                'Retorno estimado con los supuestos configurados: '.$n($roi['roi_percentage'] ?? 0, 1).' %.', 'time_saved.return_on_investment.roi_percentage');
+        }
 
         $add('Confianza', 'Satisfacción en la firma de convenios (1-5)', data_get($results, 'convenios.satisfaction.average_score'),
             'Los afiliados califican la firma digital con '.$n(data_get($results, 'convenios.satisfaction.average_score'), 1).' de 5.', 'convenios.satisfaction');

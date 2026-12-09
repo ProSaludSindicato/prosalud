@@ -81,4 +81,27 @@ class AnnualImpactValueCalculatorTest extends TestCase
         $this->assertFalse($roi['available']);
         $this->assertSame(100, $roi['cost_per_transaction_cop']);
     }
+
+    public function test_it_measures_investment_without_time_assumptions(): void
+    {
+        $investment = [['label' => 'Inicial', 'amount_cop' => 36_000_000], ['label' => 'Adicional', 'amount_cop' => 10_000_000]];
+
+        $efficiency = (new ImpactValueCalculator)->investmentEfficiency($investment, 4_600, 920, 1_500, 12);
+
+        $this->assertSame(46_000_000, $efficiency['total_cop']);
+        $this->assertSame(3_833_333, $efficiency['cost_per_month_cop']);
+        $this->assertSame(10_000, $efficiency['cost_per_transaction_cop']);
+        $this->assertSame(50_000, $efficiency['cost_per_affiliate_served_cop']);
+        $this->assertSame(30_667, $efficiency['cost_per_affiliate_in_base_cop']);
+        $this->assertSame(2_556, $efficiency['cost_per_affiliate_in_base_per_month_cop']);
+    }
+
+    public function test_investment_ratios_are_null_without_activity(): void
+    {
+        $efficiency = (new ImpactValueCalculator)->investmentEfficiency([['label' => 'Inicial', 'amount_cop' => 100]], 0, 0, null, 0);
+
+        $this->assertNull($efficiency['cost_per_transaction_cop']);
+        $this->assertNull($efficiency['cost_per_affiliate_served_cop']);
+        $this->assertNull($efficiency['cost_per_affiliate_in_base_per_month_cop']);
+    }
 }

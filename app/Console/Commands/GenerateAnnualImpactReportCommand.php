@@ -22,7 +22,8 @@ class GenerateAnnualImpactReportCommand extends Command
                             {--sections= : Secciones por módulo separadas por coma (por defecto, todas)}
                             {--affiliate-base= : Total de afiliados, para calcular la cobertura}
                             {--investment= : Inversión total en COP (reemplaza la del config)}
-                            {--hourly-cost= : Costo de una hora de trabajo en COP (reemplaza el del config)}
+                            {--estimate-savings : Agrega el escenario estimado de tiempo ahorrado (usa supuestos, no datos medidos)}
+                            {--hourly-cost= : Costo de una hora de trabajo en COP, para el escenario estimado}
                             {--print-json : Imprime además el JSON completo en la consola}';
 
     /**
@@ -89,6 +90,10 @@ class GenerateAnnualImpactReportCommand extends Command
 
     private function applyOverrides(): bool
     {
+        if ($this->option('estimate-savings')) {
+            config(['annual_impact.estimate_time_savings' => true]);
+        }
+
         foreach (['affiliate-base' => 'affiliate_base', 'investment' => 'investment', 'hourly-cost' => 'hourly_cost_cop'] as $option => $key) {
             $value = $this->option($option);
             if ($value === null || $value === '') {

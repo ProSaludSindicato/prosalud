@@ -30,7 +30,16 @@ class AnnualImpactExportWriter
                 fn (array $row): array => [$row['module'], $row['label'], $row['first_active_month'], $row['peak_month']['month'] ?? '', $row['peak_month']['total'] ?? '', $row['total_events']],
                 data_get($report, 'overview.module_timeline', []),
             )),
-            'time_saved.csv' => $this->csv(['proceso', 'cantidad', 'minutos_manual', 'minutos_digital', 'minutos_ahorrados_por_unidad', 'horas_ahorradas', 'metrica', 'supuesto'], array_map(
+            'digital_transactions.csv' => $this->csv(['proceso', 'cantidad', 'metrica'], array_map(
+                fn (array $row): array => [$row['label'], $row['count'], $row['metric']],
+                data_get($report, 'time_saved.digital_transactions', []),
+            )),
+            'investment.csv' => $this->csv(['indicador', 'valor'], array_map(
+                fn (string $key, mixed $value): array => [$key, $value],
+                array_keys(collect(data_get($report, 'time_saved.investment', []))->except('items')->all()),
+                array_values(collect(data_get($report, 'time_saved.investment', []))->except('items')->all()),
+            )),
+            'time_saved_estimate.csv' => $this->csv(['proceso', 'cantidad', 'minutos_manual', 'minutos_digital', 'minutos_ahorrados_por_unidad', 'horas_ahorradas', 'metrica', 'supuesto'], array_map(
                 fn (array $row): array => [$row['label'], $row['count'], $row['manual_minutes'], $row['digital_minutes'], $row['minutes_saved_per_unit'], $row['hours_saved'], $row['metric'], $row['assumption']],
                 data_get($report, 'time_saved.processes', []),
             )),
@@ -67,6 +76,10 @@ class AnnualImpactExportWriter
                 data_get($report, 'requests.top_affiliates', []),
             )),
         ];
+
+        if (! data_get($report, 'time_saved.estimated')) {
+            unset($files['time_saved_estimate.csv']);
+        }
 
         return $files;
     }
@@ -120,8 +133,11 @@ class AnnualImpactExportWriter
         foreach (array_keys($modules) as $module) {
             $headers[] = $module;
         }
-        $headers[] = 'horas_ahorradas';
-        $headers[] = 'valor_acumulado_cop';
+        $estimated = (bool) data_get($report, 'time_saved.estimated');
+        if ($estimated) {
+            $headers[] = 'horas_ahorradas_estimadas';
+            $headers[] = 'valor_acumulado_estimado_cop';
+        }
 
         $rows = [];
         foreach (array_keys($activity) as $month) {
@@ -129,8 +145,10 @@ class AnnualImpactExportWriter
             foreach ($modules as $series) {
                 $row[] = $series[$month] ?? 0;
             }
-            $row[] = $hoursSaved[$month] ?? 0;
-            $row[] = $cumulativeValue[$month] ?? '';
+            if ($estimated) {
+                $row[] = $hoursSaved[$month] ?? 0;
+                $row[] = $cumulativeValue[$month] ?? '';
+            }
             $rows[] = $row;
         }
 
@@ -203,9 +221,11 @@ class AnnualImpactExportWriter
 
         Archivos:
           headline_kpis.csv            Cifras para gerencia, con frase lista para citar y su fuente.
-          monthly_overview.csv         Una fila por mes: actividad total, afiliados activos, cada módulo, horas ahorradas y valor acumulado.
+          monthly_overview.csv         Una fila por mes: actividad total, afiliados activos y cada módulo.
           module_timeline.csv          Primer mes de uso y mes pico de cada módulo (evolución de la plataforma).
-          time_saved.csv               Tiempo ahorrado por proceso y los supuestos usados.
+          digital_transactions.csv     Trámites y registros digitales medidos, por proceso.
+          investment.csv               Inversión, costo por trámite, por afiliado y por mes (sin supuestos).
+          time_saved_estimate.csv      Solo con --estimate-savings: escenario de tiempo ahorrado con supuestos.
           requests_*.csv               Solicitudes por tipo y mes, y tiempos de gestión.
           convenios_funnel_month.csv   Generados, enviados, firmados y completados por mes.
           staff_ranking.csv            Acciones registradas por funcionario y módulos que usa.
@@ -219,8 +239,8 @@ class AnnualImpactExportWriter
         Módulos medidos:
         {$modules}
 
-        Los minutos ahorrados por proceso y el costo por hora son estimaciones a validar con ProSalud
-        (ver metadata.assumptions en metrics.json). Las limitaciones de los datos están en
+        Todo el reporte se basa en datos medidos en la base de datos. El escenario de tiempo ahorrado
+        solo aparece si se corrió con --estimate-savings. Las limitaciones de los datos están en
         improvement_areas.data_limitations.
         TXT;
     }

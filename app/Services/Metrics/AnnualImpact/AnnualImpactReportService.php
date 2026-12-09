@@ -121,6 +121,7 @@ class AnnualImpactReportService
             'period' => $period->toArray(),
             'modules' => OverviewSection::MODULES,
             'assumptions' => [
+                'estimate_time_savings' => config('annual_impact.estimate_time_savings'),
                 'hourly_cost_cop' => config('annual_impact.hourly_cost_cop'),
                 'investment' => config('annual_impact.investment'),
                 'affiliate_base' => config('annual_impact.affiliate_base'),
@@ -131,7 +132,7 @@ class AnnualImpactReportService
             ],
             'notes' => [
                 'Los convenios marcados como prueba (is_test) se excluyen.',
-                'Los minutos ahorrados por proceso y el costo por hora son estimaciones a validar con ProSalud.',
+                'Las cifras son datos medidos. time_savings y hourly_cost_cop solo se usan si estimate_time_savings es true.',
                 'Las series mensuales usan la fecha propia de cada evento (creación, envío, firma, entrega, voto).',
             ],
         ];

@@ -20,16 +20,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Costo de una hora de trabajo administrativo (COP)
+    | Escenario de tiempo ahorrado (opcional)
     |--------------------------------------------------------------------------
     |
-    | Estimación a validar con ProSalud: auxiliar administrativo con un salario
-    | de ~$2.500.000, más ~52 % de prestaciones, sobre 192 horas al mes.
-    | Se puede reemplazar con --hourly-cost=.
+    | Apagado por defecto: el reporte se basa solo en datos medidos. Solo se
+    | enciende (--estimate-savings) si ProSalud tiene tiempos reales del
+    | proceso manual; entonces se usan time_savings y hourly_cost_cop.
     |
     */
 
-    'hourly_cost_cop' => 20_000,
+    'estimate_time_savings' => false,
+
+    'hourly_cost_cop' => null,
 
     /*
     |--------------------------------------------------------------------------
@@ -37,12 +39,12 @@ return [
     |--------------------------------------------------------------------------
     |
     | Para calcular qué porcentaje de los afiliados usó la plataforma. Los
-    | afiliados viven en ProSaNet, no en esta base de datos: se pasa con
-    | --affiliate-base= al correr el comando.
+    | afiliados viven en ProSaNet, no en esta base de datos. Valor aproximado
+    | a diciembre de 2026; se puede reemplazar con --affiliate-base=.
     |
     */
 
-    'affiliate_base' => null,
+    'affiliate_base' => 1_500,
 
     /*
     |--------------------------------------------------------------------------
@@ -67,6 +69,9 @@ return [
     |--------------------------------------------------------------------------
     | Supuestos de tiempo ahorrado por proceso
     |--------------------------------------------------------------------------
+    |
+    | Solo se usan con --estimate-savings. Los conteos (metric) siempre se
+    | reportan, porque son el número de trámites digitales medidos.
     |
     | metric: ruta (con puntos) al conteo dentro del reporte.
     | monthly_metric: ruta a la serie mensual equivalente, si existe.

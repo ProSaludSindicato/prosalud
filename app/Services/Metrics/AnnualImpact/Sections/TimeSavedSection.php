@@ -22,22 +22,65 @@ class TimeSavedSection extends AbstractSection
             config('annual_impact.hours_per_fte_month', 160),
         );
 
+        $estimate = (bool) config('annual_impact.estimate_time_savings', false);
+        $investment = config('annual_impact.investment', []);
+
+        $measured = [
+            'estimated' => $estimate,
+            'digital_transactions' => array_map(
+                fn (array $process): array => ['key' => $process['key'], 'label' => $process['label'], 'count' => $process['count'], 'metric' => $process['metric']],
+                $timeSaved['processes'],
+            ),
+            'paper' => $this->paper($results),
+            'investment' => $this->calculator->investmentEfficiency(
+                $investment,
+                (int) data_get($results, 'overview.total_events', 0),
+                (int) data_get($results, 'overview.unique_affiliates', 0),
+                config('annual_impact.affiliate_base'),
+                $this->monthsInOperation($results),
+            ),
+        ];
+
+        if (! $estimate) {
+            return array_merge($measured, [
+                'totals' => ['transactions' => $timeSaved['totals']['transactions']],
+                'return_on_investment' => ['available' => false],
+                'note' => 'Solo datos medidos. El escenario de tiempo ahorrado está apagado porque no hay tiempos reales '
+                    .'del proceso manual; se enciende con --estimate-savings cuando ProSalud los tenga.',
+            ]);
+        }
+
         $timeSaved['by_month'] = $this->period->fillMonths($timeSaved['by_month']);
 
-        return array_merge($timeSaved, [
-            'paper' => $this->paper($results),
+        return array_merge($measured, $timeSaved, [
             'return_on_investment' => $this->calculator->returnOnInvestment(
                 $timeSaved,
                 config('annual_impact.hourly_cost_cop'),
-                config('annual_impact.investment', []),
+                $investment,
             ),
-            'note' => 'Los minutos por proceso son estimaciones a validar con ProSalud. '
-                .'Los conteos crudos permiten recalcular con otros supuestos.',
+            'note' => 'ESCENARIO ESTIMADO: los minutos por proceso y el costo por hora son supuestos, no datos medidos.',
         ]);
     }
 
     /**
-     * Hojas de papel que se dejaron de imprimir (estimación).
+     * Meses desde el primer mes con actividad hasta el final del período.
+     *
+     * @param  array<string, mixed>  $results
+     */
+    private function monthsInOperation(array $results): int
+    {
+        $activity = data_get($results, 'overview.activity_by_month', []);
+        $activeMonths = array_keys(array_filter(is_array($activity) ? $activity : [], fn ($total): bool => $total > 0));
+
+        if ($activeMonths === []) {
+            return 0;
+        }
+
+        return count(array_slice(array_keys($activity), (int) array_search($activeMonths[0], array_keys($activity), true)));
+    }
+
+    /**
+     * Documentos firmados o generados sin imprimir (conteos medidos).
      *
      * @param  array<string, mixed>  $results
      * @return array<string, int>

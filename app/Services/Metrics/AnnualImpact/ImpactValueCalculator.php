@@ -62,6 +62,31 @@ class ImpactValueCalculator
     }
 
     /**
+     * Indicadores de la inversión que solo usan datos medidos (sin supuestos de tiempo).
+     *
+     * @param  list<array{label: string, amount_cop: int|float}>  $investment
+     * @return array<string, mixed>
+     */
+    public function investmentEfficiency(array $investment, int $transactions, int $uniqueAffiliates, int|float|null $affiliateBase, int $monthsInOperation): array
+    {
+        $total = (int) round(array_sum(array_column($investment, 'amount_cop')));
+        $divide = fn (int|float|null $divisor): ?int => $divisor !== null && $divisor > 0 ? (int) round($total / $divisor) : null;
+
+        return [
+            'items' => $investment,
+            'total_cop' => $total,
+            'months_in_operation' => $monthsInOperation,
+            'cost_per_month_cop' => $divide($monthsInOperation),
+            'cost_per_transaction_cop' => $divide($transactions),
+            'cost_per_affiliate_served_cop' => $divide($uniqueAffiliates),
+            'cost_per_affiliate_in_base_cop' => $divide($affiliateBase),
+            'cost_per_affiliate_in_base_per_month_cop' => $affiliateBase && $monthsInOperation > 0
+                ? (int) round($total / $affiliateBase / $monthsInOperation)
+                : null,
+        ];
+    }
+
+    /**
      * @param  array{by_month: array<string, float>, totals: array{transactions: int, hours_saved: float}}  $timeSaved
      * @param  list<array{label: string, amount_cop: int|float}>  $investment
      * @return array<string, mixed>
