@@ -4,6 +4,20 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Salida a producción
+    |--------------------------------------------------------------------------
+    |
+    | Inicio del período cuando no se pasa --from. Evita que registros con
+    | fechas históricas (por ejemplo eventos antiguos cargados a la galería
+    | de bienestar) estiren la serie y distorsionen el crecimiento.
+    | Primer mes con uso real en producción: noviembre de 2025.
+    |
+    */
+
+    'launch_date' => '2025-11-01',
+
+    /*
+    |--------------------------------------------------------------------------
     | Inversión en la plataforma (COP)
     |--------------------------------------------------------------------------
     |

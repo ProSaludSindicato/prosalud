@@ -16,7 +16,7 @@ class GenerateAnnualImpactReportCommand extends Command
      * @var string
      */
     protected $signature = 'metrics:annual-impact
-                            {--from= : Fecha inicial (Y-m-d). Por defecto, todo el histórico}
+                            {--from= : Fecha inicial (Y-m-d). Por defecto, la salida a producción (launch_date)}
                             {--to= : Fecha final (Y-m-d). Por defecto, hoy}
                             {--disk=prosalud-private : Disco donde se guarda el ZIP}
                             {--sections= : Secciones por módulo separadas por coma (por defecto, todas)}
@@ -34,7 +34,7 @@ class GenerateAnnualImpactReportCommand extends Command
     public function handle(AnnualImpactReportService $service, AnnualImpactExportWriter $writer): int
     {
         try {
-            $period = MetricsPeriod::make($this->option('from'), $this->option('to'));
+            $period = MetricsPeriod::make($this->option('from') ?: config('annual_impact.launch_date'), $this->option('to'));
         } catch (InvalidFormatException) {
             $this->error('Fecha inválida. Usa el formato Y-m-d, por ejemplo --from=2025-12-01.');
 

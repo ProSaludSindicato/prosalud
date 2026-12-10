@@ -161,8 +161,17 @@ class ExecutiveValueSection extends AbstractSection
 
         $add('Adopción', 'Afiliados únicos atendidos', data_get($results, 'overview.unique_affiliates'),
             $n(data_get($results, 'overview.unique_affiliates')).' afiliados distintos usaron la plataforma.', 'overview.unique_affiliates');
-        $add('Adopción', 'Cobertura de la base de afiliados (%)', data_get($results, 'overview.affiliate_reach_percentage'),
-            'La plataforma llegó al '.$n(data_get($results, 'overview.affiliate_reach_percentage'), 1).' % de los afiliados.', 'overview.affiliate_reach_percentage');
+        $reach = data_get($results, 'overview.affiliate_reach_percentage');
+        if ($reach !== null && $reach <= 100) {
+            $add('Adopción', 'Cobertura de la base de afiliados (%)', $reach,
+                'La plataforma llegó al '.$n($reach, 1).' % de los afiliados.', 'overview.affiliate_reach_percentage');
+        } elseif ($reach !== null) {
+            $newEntries = (int) data_get($results, 'surveys.socio_demographic.by_type.new_entry', 0);
+            $add('Adopción', 'Personas atendidas frente a la base actual', data_get($results, 'overview.affiliate_base'),
+                $n(data_get($results, 'overview.unique_affiliates')).' personas distintas usaron la plataforma, más que los ~'
+                .$n(data_get($results, 'overview.affiliate_base')).' afiliados actuales, porque la base rota durante el año'
+                .($newEntries > 0 ? ' ('.$n($newEntries).' encuestas de nuevo ingreso).' : '.'), 'overview.unique_affiliates');
+        }
         $add('Adopción', 'Afiliados que volvieron (%)', data_get($results, 'overview.returning_share'),
             $n(data_get($results, 'overview.returning_share'), 1).' % de los afiliados volvió a usarla en más de un mes.', 'overview.returning_share');
         $add('Adopción', 'Funcionarios que usan el panel', data_get($results, 'staff.staff_with_activity'),

@@ -194,6 +194,35 @@ class AnnualImpactReportCommandTest extends TestCase
         $this->assertSame(2, $report['staff']['ranking'][0]['total_actions']);
     }
 
+    public function test_by_default_it_starts_at_the_launch_date_and_ignores_historical_records(): void
+    {
+        config(['annual_impact.launch_date' => '2025-11-01']);
+        WellnessEvent::query()->forceCreate(['title' => 'Evento antiguo', 'date' => '2015-10-10', 'category' => 'Histórico', 'location' => 'Bello']);
+        RequestForm::factory()->create(['created_at' => '2025-11-15 10:00:00']);
+
+        $this->artisan('metrics:annual-impact', ['--to' => '2026-01-31'])->assertSuccessful();
+
+        $report = json_decode($this->exportedFiles()['metrics.json'], true);
+
+        $this->assertSame('2025-11-01', $report['metadata']['period']['from']);
+        $this->assertSame(['2025-11', '2025-12', '2026-01'], array_keys($report['overview']['activity_by_month']));
+        $this->assertSame(0, $report['wellness']['gallery_events']['total']);
+        $this->assertSame(3, $report['time_saved']['investment']['months_in_operation']);
+    }
+
+    public function test_coverage_above_the_affiliate_base_is_explained_instead_of_shown_as_a_percentage(): void
+    {
+        $this->seedActivity();
+
+        $this->artisan('metrics:annual-impact', ['--from' => '2026-01-01', '--to' => '2026-03-31', '--affiliate-base' => '2'])
+            ->assertSuccessful();
+
+        $kpis = $this->exportedFiles()['headline_kpis.csv'];
+
+        $this->assertStringNotContainsString('Cobertura de la base de afiliados', $kpis);
+        $this->assertStringContainsString('4 personas distintas usaron la plataforma, más que los ~2 afiliados actuales', $kpis);
+    }
+
     public function test_test_agreements_are_excluded(): void
     {
         ConvenioEmailTracking::factory()->test()->create([
