@@ -2,9 +2,11 @@
 
 namespace App\Services;
 
+use App\Enums\InventorySizeType;
 use App\Exceptions\AffiliateServiceUnavailableException;
 use App\Models\InventoryCategory;
 use App\Models\InventoryColor;
+use App\Models\SocioDemographicSurvey;
 use App\Models\SstDeliveryItem;
 use App\Models\SstDeliveryRecord;
 use App\Models\SstReturnItem;
@@ -36,7 +38,7 @@ class SstDotacionService
      *
      * @internal Exposed for tests and operational tooling (e.g. cache:clear scope).
      */
-    public const INVENTORY_ITEMS_CACHE_KEY = 'sst_dotacion.inventory_items';
+    public const INVENTORY_ITEMS_CACHE_KEY = 'sst_dotacion.inventory_items.v2';
 
     /**
      * TTL as a safety net if a code path forgets to call {@see clearInventoryCache()}.
@@ -67,6 +69,7 @@ class SstDotacionService
                 'name' => $item['name'],
                 'category' => $item['category'],
                 'gender' => $item['gender'] ?? null,
+                'sizeType' => $item['sizeType'] ?? null,
                 'variants' => $variants,
                 'defaultColor' => $item['defaultColor'] ?? null,
                 'description' => $item['description'] ?? null,
@@ -228,6 +231,47 @@ class SstDotacionService
             $documentType,
             $documentNumber,
         );
+    }
+
+    /**
+     * Sizes the affiliate reported in their most recent sociodemographic survey, used to preselect
+     * the size of each product in a delivery.
+     *
+     * @return array{clothing: string|null, footwear: string|null, surveyDate: string|null}|null
+     */
+    public function findReportedSizes(string $documentType, string $documentNumber): ?array
+    {
+        $documentNumber = trim($documentNumber);
+
+        if ($documentNumber === '') {
+            return null;
+        }
+
+        $survey = SocioDemographicSurvey::query()
+            ->where('numero_documento', $documentNumber)
+            ->where(function (Builder $query): void {
+                $query->whereNotNull('talla_vestimenta')->orWhereNotNull('talla_calzado');
+            })
+            ->orderByRaw('CASE WHEN UPPER(tipo_documento) = ? THEN 0 ELSE 1 END', [strtoupper(trim($documentType))])
+            ->latest('created_at')
+            ->first(['talla_vestimenta', 'talla_calzado', 'created_at']);
+
+        if (! $survey) {
+            return null;
+        }
+
+        $clothing = strtoupper(trim((string) $survey->talla_vestimenta));
+        $footwear = preg_match('/\d{2}/', (string) $survey->talla_calzado, $matches) ? $matches[0] : null;
+
+        if ($clothing === '' && $footwear === null) {
+            return null;
+        }
+
+        return [
+            'clothing' => $clothing !== '' ? $clothing : null,
+            'footwear' => $footwear,
+            'surveyDate' => $survey->created_at?->toIso8601String(),
+        ];
     }
 
     /**
@@ -1063,7 +1107,7 @@ class SstDotacionService
             now()->addMinutes(self::INVENTORY_ITEMS_CACHE_TTL_MINUTES),
             function (): array {
                 $categories = InventoryCategory::query()
-                    ->with(['products.variants.color'])
+                    ->with(['products.variants.color', 'products.subcategory'])
                     ->get()
                     ->filter(function (InventoryCategory $category) {
                         $normalized = Str::slug($category->name);
@@ -1093,6 +1137,11 @@ class SstDotacionService
                             'name' => $product->name,
                             'category' => $categoryLabel,
                             'gender' => $product->gender,
+                            'sizeType' => InventorySizeType::forProduct(
+                                $product->name,
+                                $product->subcategory?->name,
+                                $product->variants->pluck('size')->all(),
+                            )?->value,
                             'variants' => ! empty($variants) ? $variants : null,
                             'defaultColor' => $defaultColor,
                             'description' => $product->description,

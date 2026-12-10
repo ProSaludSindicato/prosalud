@@ -61,6 +61,8 @@ class DotacionEppController extends Controller
                 ], 404);
             }
 
+            $affiliate['reportedSizes'] = $this->resolveReportedSizes($documentType, $documentNumber);
+
             return response()->json($affiliate);
         } catch (AffiliateServiceUnavailableException $e) {
             Log::warning('Dotación/EPP: servicio de afiliados no disponible al consultar por tipo y documento', [
@@ -86,6 +88,28 @@ class DotacionEppController extends Controller
             return response()->json([
                 'message' => 'Error al consultar el afiliado',
             ], 500);
+        }
+    }
+
+    /**
+     * Sizes reported in the sociodemographic survey; a failure here must not block the lookup.
+     *
+     * @return array{clothing: string|null, footwear: string|null, surveyDate: string|null}|null
+     */
+    private function resolveReportedSizes(string $documentType, string $documentNumber): ?array
+    {
+        try {
+            return $this->dotacionService->findReportedSizes($documentType, $documentNumber);
+        } catch (\Throwable $e) {
+            Log::warning('Dotación/EPP: no se pudieron consultar las tallas de la encuesta sociodemográfica', [
+                'dotacion_epp' => true,
+                'lookup' => 'reported_sizes',
+                'document_type_param' => $documentType,
+                'document_number_param' => $documentNumber,
+                'error' => $e->getMessage(),
+            ]);
+
+            return null;
         }
     }
 
